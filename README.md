@@ -46,4 +46,6 @@ Dependency versions and Android SDK levels will be pinned when implementation be
 
 ## License
 
-A license has not yet been selected. Until one is added, all rights remain with the copyright holder.
+This project is licensed under the **Apache License, Version 2.0**. See [LICENSE](LICENSE).
+
+SPDX identifier: `Apache-2.0`.
