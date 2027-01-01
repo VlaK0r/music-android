@@ -5,13 +5,28 @@
 ## 1. Core playback behavior
 
 - Play, pause, next, previous, seek, shuffle, and repeat.
-- Queue entries retain stable server track IDs.
-- The queue belongs to the client playback session, not to an Activity.
-- Queue order and current position are persisted locally.
-- A temporary server/network failure must not clear the queue.
+- Queue contents are shared server resources. Every device can list and open every automatic or named queue.
+- Room keeps a local operational copy; the player never waits for a network request to update its in-memory queue.
+- Each occurrence has a stable queue-item ID and a server audio-file ID. Duplicate file occurrences are distinct.
+- A queue belongs to the MediaLibraryService, not to an Activity.
+- The current queue and pending mutations are persisted locally. Queue contents synchronize with the server; playback position/state remain per device.
+- Manually saving the current queue requires a name entered by the user. It names the same mutable queue, not a frozen snapshot.
+- Switching to another queue preserves the previous queue and changes only this device's active queue reference.
+- A completed or explicitly advanced entry is removed from the shared queue through the consume operation; local playback state then advances.
+- Concurrent edits use the server queue revision. A stale mutation must refresh and reconcile rather than overwrite newer server data.
 - Reconnect and resume behavior must be explicit and testable.
 
-## 2. Bluetooth and audio route changes
+## 2. Queue synchronization and persistence
+
+- Room is the local source of truth for immediate player operation and offline edits.
+- The server is the shared source of truth for queue contents and queue names.
+- Sync queue item additions, removals, ordering, and consumption using stable occurrence IDs and queue revisions.
+- Retry transient network failures with bounded backoff; do not discard pending local changes.
+- When a revision conflict is returned, fetch the current server queue and reconcile pending operations by item ID. Never replace the server queue with a stale whole-queue copy.
+- Refresh the queue when the app resumes, when the active queue is opened, after a local mutation, and while another device may be editing it.
+- Store playback position and transport state against the local device ID. Opening the same queue on another device must not seek or start/stop this device.
+
+## 3. Bluetooth and audio route changes
 
 A Bluetooth disconnect or audio route change must not be interpreted as a queue-clear command.
 
@@ -19,14 +34,14 @@ Expected behavior:
 
 - Handle Android audio focus and audio becoming noisy events.
 - Apply the configured pause behavior on route loss.
-- Keep the current item, queue, and playback snapshot.
+- Keep the current item, local queue copy, pending sync operations, and playback snapshot.
 - Do not call queue-clear or release the player solely because a Bluetooth device disconnected.
 - Allow the user to resume after reconnecting or selecting another audio route.
 - Treat explicit user Stop/Clear actions separately from route changes.
 
 The exact behavior for vehicle head units and different Bluetooth profiles must be tested on physical devices.
 
-## 3. Gapless playback
+## 4. Gapless playback
 
 Gapless playback is an MVP requirement for supported combinations of container, codec, and device decoder.
 
@@ -37,7 +52,7 @@ Gapless playback is an MVP requirement for supported combinations of container, 
 
 Acceptance means no avoidable application-added gap on the supported test matrix. It does not imply every Android device/codec combination is bit-perfect.
 
-## 4. ReplayGain
+## 5. ReplayGain
 
 Read Track Gain, Album Gain, Track Peak, and Album Peak where present.
 
@@ -57,7 +72,7 @@ Requirements:
 
 ReplayGain processing must be implemented as a tested Media3 audio-processing component; it must not be assumed to exist automatically in ExoPlayer.
 
-## 5. System controls
+## 6. System controls
 
 Support:
 
@@ -68,13 +83,13 @@ Support:
 - Audio focus changes
 - Android Auto media browsing/playback via MediaLibrarySession
 
-## 6. Audio fidelity
+## 7. Audio fidelity
 
 The MVP streams the original server file and does not request transcoding.
 
 The app must report or expose the source codec and technical properties where available. Do not promise bit-perfect output: Android's device decoder, audio mixer, effects, and hardware route may resample or otherwise process audio.
 
-## 7. Test fixtures
+## 8. Test fixtures
 
 Maintain a playback test set containing:
 

@@ -25,13 +25,14 @@ Suggested modules:
 - `core/network`: API client, authentication, connectivity
 - `core/database`: Room database and DAOs
 - `core/data`: repositories coordinating remote and local data
+- `core/queue`: Room-first queue repository, server synchronization, revision checks, and pending operations
 - `core/player`: Media3 player, session, queue persistence, audio processing
 - `feature/library`: home and library navigation
 - `feature/artists`
 - `feature/albums`
 - `feature/genres`
 - `feature/search`
-- `feature/playlists`
+- `feature/queues`: automatic queues, saved queues, queue editing, and queue selection
 - `feature/player`
 - `feature/settings`
 
@@ -43,7 +44,7 @@ The service owns:
 
 - ExoPlayer instance
 - MediaLibrarySession
-- Queue and current media item
+- Active queue and current media item
 - Playback state
 - Audio focus and noisy-route handling
 - Persistent playback snapshot
@@ -55,9 +56,13 @@ UI components observe state and send commands through the session/controller API
 
 - Browse/search requests go through repositories to the server API.
 - Catalogue responses may be cached in Room.
-- Queue items use stable server track IDs, not only display titles or stream URLs.
-- The player resolves a queue item to a stream endpoint using the active verified server profile.
-- Network failures should preserve queue metadata and last known playback position.
+- Each queue entry has a stable occurrence ID as well as a server audio-file ID. Duplicate occurrences of the same file are allowed.
+- Room is the immediate local copy used by Media3; queue changes are recorded locally before network synchronization.
+- The server stores shared queue contents and a monotonically increasing queue revision. All devices can list and open every queue.
+- A manually named queue is the same mutable queue object. Saving it supplies a name; later adds, reorders, deletes, and consumed entries update that queue.
+- When a device opens a different queue, the previous queue stays stored on the server. The device changes only its active queue reference.
+- Playback position, current item, playing/paused status, shuffle, and repeat are persisted per device, not globally.
+- Network failures preserve local queue data and pending operations. Synchronization resumes after reconnection; stale revisions are not silently overwritten.
 
 ## 5. Server profile
 
@@ -78,7 +83,9 @@ The app must verify that alternate URLs belong to the same server before switchi
 - Use bounded network retries and respect cancellation.
 - Do not repeatedly retry a permanent authentication or not-found error.
 - Preserve queue state when connectivity is lost.
-- Restore the queue and position after process recreation, subject to server availability.
+- Restore the queue and device position after process recreation from Room, without requiring the server to be online.
+- On reconnect or app resume, reconcile the local queue revision with the shared server queue.
+- Use stable queue-item IDs for idempotent retries and revision checks for concurrent edits from another device.
 
 ## 7. Android system integration
 

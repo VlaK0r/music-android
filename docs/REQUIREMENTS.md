@@ -22,11 +22,17 @@ The MVP is single-owner, but user-specific state must be modelled explicitly whe
 ### Playback
 
 - Stream original server audio; no client-side transcoding is required.
-- Support play, pause, next, previous, seeking, and queue management.
+- Support play, pause, next, previous, seeking, and shared queue management.
 - Support shuffle and repeat modes.
 - Support background playback with the screen off.
 - Provide Android media notification and lock-screen controls.
-- Preserve queue and playback position across ordinary process/device restarts.
+- Persist a Room copy of queue contents and per-device playback state across ordinary process/device restarts.
+- Synchronize queue contents with the server so every device can list and open all queues.
+- Preserve the previous queue when opening a different queue.
+- Allow manual saving under a user-entered name; saved queues remain mutable as entries are played, added, reordered, or removed.
+- Preserve order and duplicate occurrences; use a stable ID for each occurrence.
+- Keep playback position, current item, shuffle, repeat, and transport state separate per device.
+- Resolve cross-device edits by server revision and stable item IDs, never by silently overwriting newer queue contents.
 - Apply ReplayGain according to user settings.
 - Verify gapless behavior with a defined test fixture set.
 
@@ -34,7 +40,7 @@ The MVP is single-owner, but user-specific state must be modelled explicitly whe
 
 - Support a LAN address and a remote HTTPS/VPN address for the same server.
 - Verify stable server identity before switching between configured addresses.
-- Recover from temporary network loss without silently clearing the queue.
+- Recover from temporary network loss without silently clearing the local queue or losing pending queue changes.
 - Show a clear connection state and actionable errors.
 
 ### System integration
@@ -52,14 +58,14 @@ The MVP is single-owner, but user-specific state must be modelled explicitly whe
 - Tracks
 - Genres
 - Search
-- Playlists
+- Queues (automatic queues and manually named saved queues)
 - Now Playing and queue
 - Track details / all tags
 - Server and application settings
 
 ## 4. Local persistence
 
-Room stores only the data needed for a responsive client and recovery, such as cached catalogue pages, queue entries, and playback state.
+Room stores the local queue mirror, queue-item IDs/order, server revision, pending sync operations, current queue reference, and device-local playback state, alongside cached catalogue pages.
 
 DataStore stores preferences and non-secret settings.
 
@@ -77,4 +83,4 @@ Offline audio downloads are out of scope for MVP.
 
 ## 6. Acceptance criteria
 
-Test playback with screen off, notification controls, Bluetooth disconnect/reconnect, Wi-Fi-to-mobile-data transitions, server failover, queue restoration, seeking, gapless test albums, and ReplayGain fixtures.
+Test playback with screen off, notification controls, Bluetooth disconnect/reconnect, Wi-Fi-to-mobile-data transitions, server failover, queue restoration and offline edits, queue synchronization between two devices, duplicate/reordered entries, revision-conflict recovery, seeking, gapless test albums, and ReplayGain fixtures.
