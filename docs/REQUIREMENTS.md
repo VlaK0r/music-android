@@ -31,7 +31,7 @@ The MVP is single-owner, but user-specific state must be modelled explicitly whe
 - Preserve the previous queue when opening a different queue.
 - Allow manual saving under a user-entered name; saved queues remain mutable as entries are played, added, reordered, or removed.
 - Preserve order and duplicate occurrences; use a stable ID for each occurrence.
-- Keep playback position, current item, shuffle, repeat, and transport state separate per device.
+- Keep playback position, current item, shuffle, repeat, and transport state separate per device and per queue, so switching away and back restores that device's progress.
 - Resolve cross-device edits by server revision and stable item IDs, never by silently overwriting newer queue contents.
 - Apply ReplayGain according to user settings.
 - Verify gapless behavior with a defined test fixture set.
@@ -65,7 +65,7 @@ The MVP is single-owner, but user-specific state must be modelled explicitly whe
 
 ## 4. Local persistence
 
-Room stores the local queue mirror, queue-item IDs/order, server revision, pending sync operations, current queue reference, and device-local playback state, alongside cached catalogue pages.
+Room stores the local queue mirror, queue-item IDs/order, server revision, pending sync operations, current queue reference, and per-device/per-queue playback state, alongside cached catalogue pages.
 
 DataStore stores preferences and non-secret settings.
 

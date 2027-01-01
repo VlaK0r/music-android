@@ -40,7 +40,7 @@ Dependency versions and Android SDK levels will be pinned when implementation be
 
 1. Playback must not depend on an Activity remaining open.
 2. A Bluetooth disconnect must not silently clear the queue.
-3. Queue contents must survive process/device restarts and synchronize across devices; playback position remains per device.
+3. Queue contents must survive process/device restarts and synchronize across devices; playback position remains per device and per queue.
 4. Local and remote addresses must resolve to the same verified server identity.
 5. Server audio is streamed unchanged in the MVP; device decoding capabilities still apply.
 6. Any automatic or manually named queue must be accessible from every authenticated device. Manual save uses a name entered by the user.

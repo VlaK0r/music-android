@@ -9,7 +9,7 @@
 - Room keeps a local operational copy; the player never waits for a network request to update its in-memory queue.
 - Each occurrence has a stable queue-item ID and a server audio-file ID. Duplicate file occurrences are distinct.
 - A queue belongs to the MediaLibraryService, not to an Activity.
-- The current queue and pending mutations are persisted locally. Queue contents synchronize with the server; playback position/state remain per device.
+- The current queue and pending mutations are persisted locally. Queue contents synchronize with the server; playback position/state remain per device and per queue. Switching away from a queue preserves that device's cursor so reopening restores the previous position.
 - Manually saving the current queue requires a name entered by the user. It names the same mutable queue, not a frozen snapshot.
 - Switching to another queue preserves the previous queue and changes only this device's active queue reference.
 - A completed or explicitly advanced entry is removed from the shared queue through the consume operation; local playback state then advances.
@@ -24,7 +24,7 @@
 - Retry transient network failures with bounded backoff; do not discard pending local changes.
 - When a revision conflict is returned, fetch the current server queue and reconcile pending operations by item ID. Never replace the server queue with a stale whole-queue copy.
 - Refresh the queue when the app resumes, when the active queue is opened, after a local mutation, and while another device may be editing it.
-- Store playback position and transport state against the local device ID. Opening the same queue on another device must not seek or start/stop this device.
+- Store playback position and transport state against the local device ID. Opening the same queue on another device must not seek or start/stop this device. Each device also retains its own cursor for the queue when it switches temporarily to another queue.
 
 ## 3. Bluetooth and audio route changes
 

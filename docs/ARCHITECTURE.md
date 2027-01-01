@@ -60,8 +60,8 @@ UI components observe state and send commands through the session/controller API
 - Room is the immediate local copy used by Media3; queue changes are recorded locally before network synchronization.
 - The server stores shared queue contents and a monotonically increasing queue revision. All devices can list and open every queue.
 - A manually named queue is the same mutable queue object. Saving it supplies a name; later adds, reorders, deletes, and consumed entries update that queue.
-- When a device opens a different queue, the previous queue stays stored on the server. The device changes only its active queue reference.
-- Playback position, current item, playing/paused status, shuffle, and repeat are persisted per device, not globally.
+- When a device opens a different queue, the previous queue stays stored on the server and its queue-specific playback state remains in Room/server. The device changes only its active queue reference.
+- Playback position, current item, playing/paused status, shuffle, and repeat are persisted per device and per queue. Switching away from a queue and returning restores that device's previous cursor; another device retains its own cursor.
 - Network failures preserve local queue data and pending operations. Synchronization resumes after reconnection; stale revisions are not silently overwritten.
 
 ## 5. Server profile
@@ -83,7 +83,7 @@ The app must verify that alternate URLs belong to the same server before switchi
 - Use bounded network retries and respect cancellation.
 - Do not repeatedly retry a permanent authentication or not-found error.
 - Preserve queue state when connectivity is lost.
-- Restore the queue and device position after process recreation from Room, without requiring the server to be online.
+- Restore the active queue and the playback position for that specific queue after process recreation from Room, without requiring the server to be online.
 - On reconnect or app resume, reconcile the local queue revision with the shared server queue.
 - Use stable queue-item IDs for idempotent retries and revision checks for concurrent edits from another device.
 
