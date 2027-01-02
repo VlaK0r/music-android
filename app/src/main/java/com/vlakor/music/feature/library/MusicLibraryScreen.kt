@@ -1,5 +1,6 @@
 package com.vlakor.music.feature.library
 
+import android.content.ComponentName
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -24,9 +25,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -40,6 +43,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.vlakor.music.data.network.CatalogueAlbumGroup
@@ -54,8 +64,11 @@ import com.vlakor.music.data.network.CatalogueReleaseDetail
 import com.vlakor.music.data.network.CatalogueSearchResult
 import com.vlakor.music.data.network.CatalogueTrack
 import com.vlakor.music.data.network.CatalogueTrackDetail
+import com.vlakor.music.playback.MusicPlaybackService
+import com.vlakor.music.playback.resolveStreamUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
 import java.io.EOFException
@@ -67,6 +80,193 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
+
+
+private data class PlaybackUiState(
+    val title: String? = null,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val errorMessage: String? = null,
+    val hasMediaItem: Boolean = false
+)
+
+private fun playbackUiState(player: Player): PlaybackUiState {
+    val duration = player.duration.takeIf { it >= 0L } ?: 0L
+    val title = player.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() }
+    return PlaybackUiState(
+        title = title,
+        isPlaying = player.isPlaying,
+        isBuffering = player.playbackState == Player.STATE_BUFFERING,
+        positionMs = player.currentPosition.coerceAtLeast(0L),
+        durationMs = duration,
+        errorMessage = if (player.playerError != null) {
+            "Не удалось воспроизвести файл. Проверьте соединение и формат аудио."
+        } else null,
+        hasMediaItem = player.currentMediaItem != null
+    )
+}
+
+private data class MusicPlaybackController(
+    val controller: MediaController?,
+    val uiState: PlaybackUiState,
+    val connectionError: String?,
+    val serverUrl: String
+) {
+    fun play(file: CatalogueAudioFile, title: String) {
+        val player = controller ?: return
+        val item = MediaItem.Builder()
+            .setMediaId(file.id)
+            .setUri(resolveStreamUrl(serverUrl, file.streamUrl))
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
+            .build()
+        player.setMediaItem(item)
+        player.prepare()
+        player.play()
+    }
+
+    fun togglePlayback() {
+        val player = controller ?: return
+        if (!uiState.hasMediaItem) return
+        if (player.isPlaying || player.playWhenReady) player.pause() else player.play()
+    }
+
+    fun seekTo(positionMs: Float) {
+        val player = controller ?: return
+        if (uiState.durationMs > 0L) {
+            player.seekTo(positionMs.toLong().coerceIn(0L, uiState.durationMs))
+        }
+    }
+
+    fun stop() {
+        controller?.stop()
+    }
+}
+
+@Composable
+private fun rememberMusicPlayback(
+    serverUrl: String,
+    accessToken: String
+): MusicPlaybackController {
+    val context = LocalContext.current
+    var controller by remember(serverUrl, accessToken) {
+        mutableStateOf<MediaController?>(null)
+    }
+    var connectionError by remember(serverUrl, accessToken) {
+        mutableStateOf<String?>(null)
+    }
+    var uiState by remember(serverUrl, accessToken) {
+        mutableStateOf(PlaybackUiState())
+    }
+
+    DisposableEffect(context, serverUrl, accessToken) {
+        val sessionToken = SessionToken(
+            context,
+            ComponentName(context, MusicPlaybackService::class.java)
+        )
+        val future = MediaController.Builder(context, sessionToken).buildAsync()
+        future.addListener(
+            {
+                try {
+                    controller = future.get()
+                    connectionError = null
+                } catch (_: Exception) {
+                    controller = null
+                    connectionError = "Не удалось подключить службу воспроизведения."
+                }
+            },
+            ContextCompat.getMainExecutor(context)
+        )
+        onDispose {
+            MediaController.releaseFuture(future)
+            controller = null
+        }
+    }
+
+    DisposableEffect(controller) {
+        val activeController = controller
+        if (activeController == null) {
+            onDispose { }
+        } else {
+            val listener = object : Player.Listener {
+                override fun onEvents(player: Player, events: Player.Events) {
+                    uiState = playbackUiState(player)
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    uiState = playbackUiState(activeController)
+                }
+            }
+            activeController.addListener(listener)
+            uiState = playbackUiState(activeController)
+            onDispose { activeController.removeListener(listener) }
+        }
+    }
+
+    LaunchedEffect(controller, uiState.isPlaying) {
+        val activeController = controller ?: return@LaunchedEffect
+        while (uiState.isPlaying) {
+            uiState = uiState.copy(
+                positionMs = activeController.currentPosition.coerceAtLeast(0L),
+                durationMs = activeController.duration.takeIf { it >= 0L } ?: 0L
+            )
+            delay(500)
+        }
+    }
+
+    return MusicPlaybackController(controller, uiState, connectionError, serverUrl)
+}
+
+@Composable
+private fun PlaybackBar(
+    controllerConnected: Boolean,
+    state: PlaybackUiState,
+    connectionError: String?,
+    onToggle: () -> Unit,
+    onSeek: (Float) -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(
+                text = state.title ?: if (connectionError != null) "Плеер недоступен"
+                    else if (controllerConnected) "Плеер готов" else "Подключаем плеер…",
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (state.hasMediaItem) {
+                if (state.isBuffering) {
+                    Text("Загрузка аудио…", style = MaterialTheme.typography.bodySmall)
+                }
+                Slider(
+                    value = state.positionMs.toFloat().coerceIn(
+                        0f,
+                        state.durationMs.coerceAtLeast(1L).toFloat()
+                    ),
+                    onValueChange = onSeek,
+                    enabled = state.durationMs > 0L,
+                    valueRange = 0f..state.durationMs.coerceAtLeast(1L).toFloat()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(formatDuration(state.positionMs), style = MaterialTheme.typography.bodySmall)
+                    Button(onClick = onToggle) {
+                        Text(if (state.isPlaying) "Пауза" else "Продолжить")
+                    }
+                    Text(formatDuration(state.durationMs), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            val error = state.errorMessage ?: connectionError
+            if (error != null) {
+                Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
 
 private fun describeNetworkError(error: IOException): String {
     var root: Throwable = error
@@ -139,6 +339,7 @@ fun MusicLibraryScreen(
 ) {
     val api = remember(serverUrl) { CatalogueApiFactory.create(serverUrl) }
     val authorization = remember(accessToken) { "Bearer $accessToken" }
+    val playback = rememberMusicPlayback(serverUrl, accessToken)
 
     var section by remember { mutableStateOf(LibrarySection.ALBUMS) }
     var route by remember { mutableStateOf<LibraryRoute>(LibraryRoute.Home) }
@@ -255,7 +456,13 @@ fun MusicLibraryScreen(
                 Text("Music", style = MaterialTheme.typography.headlineMedium)
                 Text(username, style = MaterialTheme.typography.bodySmall)
             }
-            TextButton(onClick = onLogout, enabled = !isLoggingOut) {
+            TextButton(
+                onClick = {
+                    playback.stop()
+                    onLogout()
+                },
+                enabled = !isLoggingOut
+            ) {
                 Text(if (isLoggingOut) "Выход…" else "Выйти")
             }
         }
@@ -376,7 +583,9 @@ fun MusicLibraryScreen(
                     serverUrl,
                     accessToken
                 ) { route = LibraryRoute.Track(it); content = null }
-                is TrackContent -> TrackDetails(current.track, current.files)
+                is TrackContent -> TrackDetails(current.track, current.files) { file ->
+                    playback.play(file, current.track.title)
+                }
                 null -> Box(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     contentAlignment = Alignment.Center
@@ -385,6 +594,14 @@ fun MusicLibraryScreen(
                 }
             }
         }
+
+        PlaybackBar(
+            controllerConnected = playback.controller != null,
+            state = playback.uiState,
+            connectionError = playback.connectionError,
+            onToggle = { playback.togglePlayback() },
+            onSeek = { playback.seekTo(it) }
+        )
     }
 }
 
@@ -604,7 +821,11 @@ private fun ColumnScope.ReleaseDetails(
 }
 
 @Composable
-private fun ColumnScope.TrackDetails(track: CatalogueTrackDetail, files: List<CatalogueAudioFile>) {
+private fun ColumnScope.TrackDetails(
+    track: CatalogueTrackDetail,
+    files: List<CatalogueAudioFile>,
+    onPlayFile: (CatalogueAudioFile) -> Unit
+) {
     Text(track.title, style = MaterialTheme.typography.headlineSmall)
     Text("Композиция ${track.trackNumberText}")
     Text("Длительность: ${formatDuration(track.lengthMs)}")
@@ -619,29 +840,41 @@ private fun ColumnScope.TrackDetails(track: CatalogueTrackDetail, files: List<Ca
         ) {
             items(files, key = { it.id }) { file ->
                 Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(file.fileName, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            listOfNotNull(
-                                file.containerFormat,
-                                file.audioCodec,
-                                file.sampleRateHz?.let { "${it / 1000.0} кГц" },
-                                file.channels?.let { "${it} канал(а)" }
-                            ).joinToString(" • "),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            "${formatBytes(file.fileSizeBytes)} • ${formatDuration(file.durationMs)} • ${file.scanStatus}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(file.fileName, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                listOfNotNull(
+                                    file.containerFormat,
+                                    file.audioCodec,
+                                    file.sampleRateHz?.let { "${it / 1000.0} кГц" },
+                                    file.channels?.let { "${it} канал(а)" }
+                                ).joinToString(" • "),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                "${formatBytes(file.fileSizeBytes)} • ${formatDuration(file.durationMs)} • ${file.scanStatus}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = { onPlayFile(file) },
+                            enabled = file.scanStatus == "indexed"
+                        ) {
+                            Text("Слушать")
+                        }
                     }
                 }
             }
         }
     }
-    Spacer(modifier = Modifier.height(12.dp))
+    Spacer(modifier = Modifier.height(8.dp))
     Text(
-        "Файлы найдены на сервере. Управление очередью и воспроизведение подключим следующим этапом.",
+        "Воспроизводится оригинальный файл с сервера без предварительной конвертации.",
         color = MaterialTheme.colorScheme.secondary,
         style = MaterialTheme.typography.bodySmall
     )

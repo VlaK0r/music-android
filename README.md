@@ -13,7 +13,7 @@ Android client for the self-hosted Music Server.
 
 ## Project status
 
-**Stage:** version 0.3.2. Server connection, native authentication, and the first catalogue browser are implemented. Artwork loading includes a visible fallback for missing or unavailable images. Queue synchronization and audio playback are still under development.
+**Stage:** version 0.4.0. Server connection, native authentication, catalogue browsing, authenticated artwork, and the first Media3 streaming player are implemented. Shared queue synchronization remains a separate next stage.
 
 ## Implemented
 
@@ -25,14 +25,17 @@ Android client for the self-hosted Music Server.
 - Navigation from artist to albums, album group to editions, and edition to track listing.
 - Track detail view with the real audio-file variants reported by the server.
 - Authenticated album-artwork loading.
+- Authenticated original-audio playback using Media3 and the server's byte-range streaming endpoint.
+- Background playback service with media-session notification/lock-screen controls, audio focus, wake lock, and pause on audio-route loss.
+- Playback controls for pause/resume and seeking.
 - APK builds and unit tests in GitHub Actions.
 
 ## Not implemented yet
 
-- Playback controls and Media3 controller integration.
 - Automatic and manually named queues in the Android UI.
 - Room-backed queue synchronization and offline outbox.
-- Background playback, gapless transitions, ReplayGain, and Bluetooth route recovery.
+- Next/previous queue navigation, gapless transition verification, ReplayGain, and Bluetooth route recovery.
+- Android Auto browsing and end-to-end physical-device testing.
 
 ## Documentation
 
