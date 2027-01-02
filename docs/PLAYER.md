@@ -26,10 +26,11 @@
 - The server is the shared source of truth for queue contents and queue names.
 - Sync queue item additions, removals, ordering, and consumption using stable occurrence IDs and queue revisions.
 - A repeated queue-add with the same item ID, queue, file, and insertion position is an acknowledgement of the same operation. Handle `200` as an already-present item and `204` as an already-accepted item that was subsequently removed; refresh the shared queue before clearing dependent local state.
+- Every playback-state update and consume request carries its explicit `queue_id`; these operations must still synchronize after this device has activated a different queue. A consume retry reuses the same queue ID, item ID, next-item ID, and original request semantics; a durable receipt acknowledges it without consuming twice.
 - Retry transient network failures with bounded backoff; do not discard pending local changes.
 - When a revision conflict is returned, fetch the current server queue and reconcile pending operations by item ID. Never replace the server queue with a stale whole-queue copy.
 - Refresh the queue when the app resumes, when the active queue is opened, after a local mutation, and while another device may be editing it. After refresh, reconcile the local cursor and shuffle order against the new occurrence IDs before resuming playback.
-- Store playback position and transport state against the local device ID. Opening the same queue on another device must not seek or start/stop this device. Each device also retains its own cursor for the queue when it switches temporarily to another queue.
+- Store playback position and transport state against the local device ID. Opening the same queue on another device must not seek or start/stop this device. Each device also retains its own cursor for the queue when it switches temporarily to another queue. State updates include `queue_id`, not merely the currently active queue, so delayed outbox updates can target an inactive queue without toggling the active pointer.
 
 ## 3. Bluetooth and audio route changes
 
