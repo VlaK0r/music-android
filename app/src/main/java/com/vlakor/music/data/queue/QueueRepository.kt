@@ -269,6 +269,22 @@ class QueueRepository(
         }
     }
 
+    suspend fun playbackItems(queueId: String): List<QueueItemEntity> {
+        val items = dao.getItems(queueId)
+        val state = dao.getDeviceState(deviceId, queueId)
+            ?: requireBody(api.getQueueState(authorization, queueId))
+                .toEntity(deviceId, null)
+        if (!state.shuffleEnabled) return items
+        val order = state.shuffleOrderJson?.let {
+            runCatching { gson.fromJson(it, Array<String>::class.java).toList() }.getOrNull()
+        }.orEmpty()
+        if (order.isEmpty()) return setShuffleEnabled(queueId, state.currentItemId, true)
+        val byId = items.associateBy { it.itemId }
+        val ordered = order.mapNotNull { byId[it] }
+        val missing = items.filterNot { it.itemId in order }
+        return ordered + missing
+    }
+
     suspend fun setShuffleEnabled(
         queueId: String,
         currentItemId: String?,
