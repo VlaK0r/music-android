@@ -13,7 +13,17 @@ Android client for the self-hosted Music Server.
 
 ## Project status
 
-**Stage:** architecture and repository foundation, version 0.1. No production app functionality has been implemented yet.
+**Stage:** server connection and native authentication are implemented in version 0.2.0. Music browsing, queue synchronization, and playback are still under development.
+
+## Implemented
+
+- HTTPS server URL entry and validation.
+- Public server identity check through `GET /api/v1/server`.
+- Server identity verification before restoring a stored session.
+- Native login through `POST /api/v1/auth/login`.
+- Bearer-token encryption at rest using Android Keystore (AES-GCM).
+- Session restoration and logout.
+- APK builds and unit tests in GitHub Actions.
 
 ## Documentation
 
@@ -33,8 +43,6 @@ Android client for the self-hosted Music Server.
 - Room for cached catalogue data, local queue state, and pending queue sync
 - DataStore for preferences
 - Retrofit / OkHttp for API communication
-
-Dependency versions and Android SDK levels will be pinned when implementation begins.
 
 ## Design principles
 
