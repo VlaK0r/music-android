@@ -8,6 +8,8 @@
 - Queue contents are shared server resources. Every device can list and open every automatic or named queue.
 - Room keeps a local operational copy; the player never waits for a network request to update its in-memory queue.
 - Each occurrence has a stable queue-item ID and a server audio-file ID. Duplicate file occurrences are distinct.
+- Generate the queue-item UUID locally before an offline add is placed in Room; persist that exact ID with the outbox operation and reuse it for every retry. Never generate a replacement ID after a timeout.
+- When shuffle is enabled, choose the next occurrence from this device's shuffle order and send its item ID as `next_item_id` with consume. The server validates the selection; it must not choose a linear successor.
 - A queue belongs to the MediaLibraryService, not to an Activity.
 - The current queue and pending mutations are persisted locally. Queue contents synchronize with the server; playback position/state remain per device and per queue. Switching away from a queue preserves that device's cursor so reopening restores the previous position.
 - Manually saving the current queue requires a name entered by the user. It names the same mutable queue, not a frozen snapshot.
