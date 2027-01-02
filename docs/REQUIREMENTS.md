@@ -30,7 +30,7 @@ The MVP is single-owner, but user-specific state must be modelled explicitly whe
 - Synchronize queue contents with the server so every device can list and open all queues.
 - Preserve the previous queue when opening a different queue.
 - Allow manual saving under a user-entered name; saved queues remain mutable as entries are played, added, reordered, or removed.
-- Preserve order and duplicate occurrences; use a stable ID for each occurrence.
+- Preserve order and duplicate occurrences; use a stable ID for each occurrence. Generate each new occurrence ID before enqueueing locally and retain it across request retries so a response-lost add cannot create a duplicate.
 - Keep playback position, current item, shuffle, repeat, and transport state separate per device and per queue, so switching away and back restores that device's progress.
 - Resolve cross-device edits by server revision and stable item IDs, never by silently overwriting newer queue contents.
 - Apply ReplayGain according to user settings.
