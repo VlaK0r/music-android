@@ -13,7 +13,7 @@ Android client for the self-hosted Music Server.
 
 ## Project status
 
-**Stage:** version 0.3.0. Server connection, native authentication, and the first catalogue browser are implemented. Queue synchronization and audio playback are still under development.
+**Stage:** version 0.3.2. Server connection, native authentication, and the first catalogue browser are implemented. Artwork loading includes a visible fallback for missing or unavailable images. Queue synchronization and audio playback are still under development.
 
 ## Implemented
 

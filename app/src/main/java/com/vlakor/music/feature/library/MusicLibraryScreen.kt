@@ -742,29 +742,39 @@ private fun Artwork(
             else -> serverUrl.trimEnd('/') + "/" + artworkUrl.trimStart('/')
         }
     }
-
-    if (resolvedUrl != null) {
-        val request = remember(resolvedUrl, token) {
+    val request = remember(resolvedUrl, token) {
+        resolvedUrl?.let {
             ImageRequest.Builder(context)
-                .data(resolvedUrl)
+                .data(it)
                 .addHeader("Authorization", "Bearer $token")
                 .crossfade(true)
                 .build()
         }
-        AsyncImage(
-            model = request,
-            contentDescription = "Обложка",
-            modifier = modifier.clip(RoundedCornerShape(10.dp)),
-            contentScale = ContentScale.Crop
-        )
-    } else {
-        Surface(
-            modifier = modifier,
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant
+    }
+
+    // Keep the placeholder underneath the image: it remains visible while
+    // loading and whenever the server has no artwork or the request fails.
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text("♪", style = MaterialTheme.typography.headlineMedium)
+            Text(
+                "♪",
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (request != null) {
+                AsyncImage(
+                    model = request,
+                    contentDescription = "Обложка",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
             }
         }
     }
