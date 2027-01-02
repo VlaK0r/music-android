@@ -3,6 +3,7 @@ package com.vlakor.music.playback
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibrarySession
+import androidx.media3.session.MediaSession
 
 /**
  * Owns playback independently of UI lifecycle. Queue persistence and sync are
@@ -27,11 +28,9 @@ class MusicPlaybackService : MediaLibraryService() {
         mediaLibrarySession
 
     override fun onDestroy() {
-        mediaLibrarySession?.run {
-            player.release()
-            release()
-        }
+        mediaLibrarySession?.release()
         mediaLibrarySession = null
+        player?.release()
         player = null
         super.onDestroy()
     }
