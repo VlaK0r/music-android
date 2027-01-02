@@ -32,6 +32,8 @@ The MVP is single-owner, but user-specific state must be modelled explicitly whe
 - Allow manual saving under a user-entered name; saved queues remain mutable as entries are played, added, reordered, or removed.
 - Preserve order and duplicate occurrences; use a stable ID for each occurrence. Generate each new occurrence ID before enqueueing locally and retain it across request retries so a response-lost add cannot create a duplicate.
 - Keep playback position, current item, shuffle, repeat, and transport state separate per device and per queue, so switching away and back restores that device's progress.
+- With repeat off, natural completion consumes the current occurrence; repeat one restarts the same occurrence without consuming it; repeat all advances and wraps through the device-local order without mutating shared queue contents. Explicit Next always consumes the current occurrence.
+- When a remote edit removes this device's current occurrence, reconcile the stale cursor against the previous Room order and persisted shuffle order, select the next surviving item (wrap only for repeat all), reset position, and persist the valid cursor with the expected device-state revision. Pause and clear the current item when no successor remains.
 - Resolve cross-device edits by server revision and stable item IDs, never by silently overwriting newer queue contents.
 - Apply ReplayGain according to user settings.
 - Verify gapless behavior with a defined test fixture set.
