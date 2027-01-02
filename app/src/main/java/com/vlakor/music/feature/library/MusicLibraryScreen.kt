@@ -426,6 +426,15 @@ fun MusicLibraryScreen(
     var queueOverview by remember { mutableStateOf<QueueOverview?>(null) }
     var queueStatusMessage by remember { mutableStateOf<String?>(null) }
 
+    var section by remember { mutableStateOf(LibrarySection.ALBUMS) }
+    var route by remember { mutableStateOf<LibraryRoute>(LibraryRoute.Home) }
+    var content by remember { mutableStateOf<LibraryContent?>(null) }
+    var query by remember { mutableStateOf("") }
+    var searchRequest by remember { mutableIntStateOf(0) }
+    var refreshTrigger by remember { mutableIntStateOf(0) }
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
     val activeQueueId = queueOverview?.activeQueue?.queueId
     val queueRepeatMode = queueOverview?.playbackState?.repeatMode ?: "off"
     val queueShuffleEnabled = queueOverview?.playbackState?.shuffleEnabled ?: false
@@ -578,14 +587,6 @@ fun MusicLibraryScreen(
         }
     }
 
-    var section by remember { mutableStateOf(LibrarySection.ALBUMS) }
-    var route by remember { mutableStateOf<LibraryRoute>(LibraryRoute.Home) }
-    var content by remember { mutableStateOf<LibraryContent?>(null) }
-    var query by remember { mutableStateOf("") }
-    var searchRequest by remember { mutableIntStateOf(0) }
-    var refreshTrigger by remember { mutableIntStateOf(0) }
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(serverUrl, accessToken, route, section, searchRequest, refreshTrigger, queueRepository) {
         if (route == LibraryRoute.Home &&
