@@ -13,7 +13,7 @@ Android client for the self-hosted Music Server.
 
 ## Project status
 
-**Stage:** version 0.4.0. Server connection, native authentication, catalogue browsing, authenticated artwork, and the first Media3 streaming player are implemented. Shared queue synchronization remains a separate next stage.
+**Stage:** version 0.5.0. Server connection, native authentication, catalogue browsing, authenticated artwork, Media3 streaming playback, and the first shared mutable queue implementation are included.
 
 ## Implemented
 
@@ -27,14 +27,17 @@ Android client for the self-hosted Music Server.
 - Authenticated album-artwork loading.
 - Authenticated original-audio playback using Media3 and the server's byte-range streaming endpoint.
 - Background playback service with media-session notification/lock-screen controls, audio focus, wake lock, and pause on audio-route loss.
-- Playback controls for pause/resume and seeking.
+- Playback controls for pause/resume, seeking, previous/next, shuffle, and repeat.
+- Shared automatic and manually named queues, with save-as-name preserving the same mutable queue.
+- Room-backed local queue copies and a durable outbox for offline add, remove, save, consume, and device-state updates.
+- Stable queue occurrence IDs, preserving duplicate audio-file entries.
+- Queue switching and per-device playback cursor/shuffle state.
 - APK builds and unit tests in GitHub Actions.
 
 ## Not implemented yet
 
-- Automatic and manually named queues in the Android UI.
-- Room-backed queue synchronization and offline outbox.
-- Next/previous queue navigation, gapless transition verification, ReplayGain, and Bluetooth route recovery.
+- Advanced multi-device conflict and offline-recovery testing on physical devices.
+- Gapless transition verification, ReplayGain, and Android Auto browsing.
 - Android Auto browsing and end-to-end physical-device testing.
 
 ## Documentation
@@ -63,6 +66,8 @@ Android client for the self-hosted Music Server.
 4. Local and remote addresses must resolve to the same verified server identity.
 5. Server audio is streamed unchanged in the MVP; device decoding capabilities still apply.
 6. Any automatic or manually named queue must be accessible from every authenticated device. Manual save uses a name entered by the user.
+7. A named queue remains mutable; it is not an immutable playlist snapshot.
+8. Duplicate files in a queue are separate occurrences with stable item IDs.
 
 ## License
 
