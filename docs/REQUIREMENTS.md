@@ -42,7 +42,7 @@ The MVP is single-owner, but user-specific state must be modelled explicitly whe
 
 - Support a LAN address and a remote HTTPS/VPN address for the same server.
 - Verify stable server identity before switching between configured addresses.
-- Recover from temporary network loss without silently clearing the local queue or losing pending queue changes. Queue-scoped state and consume operations must remain syncable after the active queue changes; retries must reuse stable operation identity and never apply a consume twice.
+- Recover from temporary network loss without silently clearing the local queue or losing pending queue changes. Queue-scoped state, consume, and manual-save operations must remain syncable after the active queue changes; retries must reuse stable operation identity and never apply a consume twice.
 - Show a clear connection state and actionable errors.
 
 ### System integration
