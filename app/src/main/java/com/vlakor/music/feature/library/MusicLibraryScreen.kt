@@ -54,10 +54,55 @@ import com.vlakor.music.data.network.CatalogueReleaseDetail
 import com.vlakor.music.data.network.CatalogueSearchResult
 import com.vlakor.music.data.network.CatalogueTrack
 import com.vlakor.music.data.network.CatalogueTrackDetail
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
+import java.io.EOFException
 import java.io.IOException
+import java.net.ConnectException
+import java.net.ProtocolException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
+
+
+private fun describeNetworkError(error: IOException): String {
+    var root: Throwable = error
+    val visited = mutableSetOf<Throwable>()
+    while (root.cause != null && visited.add(root)) {
+        root = root.cause!!
+    }
+
+    val reason = when (root) {
+        is UnknownHostException -> "DNS не смог найти адрес сервера."
+        is SocketTimeoutException -> "Истекло время ожидания ответа сервера."
+        is ConnectException -> "Не удалось установить соединение с сервером."
+        is SSLException -> "Ошибка HTTPS или проверки TLS-сертификата."
+        is EOFException -> "Сервер преждевременно закрыл соединение."
+        is ProtocolException -> "Получен некорректный HTTP-ответ."
+        is SocketException -> "Сетевое соединение было прервано."
+        else -> "Сетевая операция завершилась ошибкой."
+    }
+
+    val detail = root.message
+        ?.replace(Regex("(?i)Bearer\\s+\\S+"), "Bearer [скрыт]")
+        ?.replace(Regex("(?i)https?://\\S+"), "[адрес сервера]")
+        ?.take(160)
+        ?.takeIf { it.isNotBlank() }
+
+    return buildString {
+        append(reason)
+        append(" [")
+        append(root.javaClass.simpleName)
+        append("]")
+        if (detail != null) {
+            append(": ")
+            append(detail)
+        }
+    }
+}
 
 private enum class LibrarySection(val title: String) {
     ALBUMS("Альбомы"),
@@ -113,6 +158,7 @@ fun MusicLibraryScreen(
             return@LaunchedEffect
         }
 
+        var requestPath = "каталог"
         isLoading = true
         errorMessage = null
         try {
@@ -120,14 +166,17 @@ fun MusicLibraryScreen(
                 when (val currentRoute = route) {
                     LibraryRoute.Home -> when (section) {
                         LibrarySection.ALBUMS -> {
+                            requestPath = "GET /api/v1/album-groups"
                             val page = api.listAlbumGroups(authorization, limit = 100)
                             AlbumGroupsContent(page.items, page.page.total)
                         }
                         LibrarySection.ARTISTS -> {
+                            requestPath = "GET /api/v1/artists"
                             val page = api.listArtists(authorization, limit = 100)
                             ArtistsContent(page.items, page.page.total)
                         }
                         LibrarySection.GENRES -> {
+                            requestPath = "GET /api/v1/genres"
                             val page = api.listGenres(authorization, limit = 100)
                             GenresContent(page.items, page.page.total)
                         }
@@ -136,13 +185,16 @@ fun MusicLibraryScreen(
                             if (text.isEmpty()) {
                                 SearchContent(emptyList(), 0)
                             } else {
+                                requestPath = "GET /api/v1/search"
                                 val page = api.search(authorization, text, limit = 100)
                                 SearchContent(page.items, page.page.total)
                             }
                         }
                     }
                     is LibraryRoute.Artist -> {
+                        requestPath = "GET /api/v1/artists/{artistId}"
                         val artist = api.getArtist(authorization, currentRoute.id)
+                        requestPath = "GET /api/v1/album-groups?artist_id=…"
                         val albums = api.listAlbumGroups(
                             authorization,
                             limit = 100,
@@ -151,7 +203,9 @@ fun MusicLibraryScreen(
                         ArtistContent(artist, albums.items)
                     }
                     is LibraryRoute.AlbumGroup -> {
+                        requestPath = "GET /api/v1/album-groups/{albumGroupId}"
                         val album = api.getAlbumGroup(authorization, currentRoute.id)
+                        requestPath = "GET /api/v1/releases?album_group_id=…"
                         val releases = api.listReleases(
                             authorization,
                             albumGroupId = currentRoute.id,
@@ -160,16 +214,21 @@ fun MusicLibraryScreen(
                         AlbumGroupContent(album, releases.items)
                     }
                     is LibraryRoute.Release -> {
+                        requestPath = "GET /api/v1/releases/{releaseId}"
                         ReleaseContent(api.getRelease(authorization, currentRoute.id))
                     }
                     is LibraryRoute.Track -> {
+                        requestPath = "GET /api/v1/tracks/{trackId}"
                         val track = api.getTrack(authorization, currentRoute.id)
+                        requestPath = "GET /api/v1/tracks/{trackId}/files"
                         val files = api.getTrackFiles(authorization, currentRoute.id)
                         TrackContent(track, files.items)
                     }
                 }
             }
             content = loaded
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             errorMessage = when (error) {
                 is HttpException -> when (error.code()) {
@@ -177,8 +236,9 @@ fun MusicLibraryScreen(
                     404 -> "Элемент каталога не найден на сервере."
                     else -> "Ошибка сервера: HTTP ${error.code()}."
                 }
-                is IOException -> "Не удалось загрузить каталог. Проверьте соединение с сервером."
-                else -> error.message?.takeIf { it.isNotBlank() } ?: "Не удалось загрузить каталог."
+                is IOException -> "$requestPath — ${describeNetworkError(error)}"
+                else -> "$requestPath — " +
+                    (error.message?.takeIf { it.isNotBlank() } ?: "Не удалось загрузить каталог.")
             }
         } finally {
             isLoading = false
