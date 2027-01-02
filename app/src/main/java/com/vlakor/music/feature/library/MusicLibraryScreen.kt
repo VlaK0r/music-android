@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,12 +65,16 @@ import com.vlakor.music.data.network.CatalogueReleaseDetail
 import com.vlakor.music.data.network.CatalogueSearchResult
 import com.vlakor.music.data.network.CatalogueTrack
 import com.vlakor.music.data.network.CatalogueTrackDetail
+import com.vlakor.music.data.queue.QueueItemEntity
+import com.vlakor.music.data.queue.QueueOverview
+import com.vlakor.music.data.queue.QueueRepository
 import com.vlakor.music.playback.MusicPlaybackService
 import com.vlakor.music.playback.resolveStreamUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import retrofit2.HttpException
 import java.io.EOFException
 import java.io.IOException
@@ -308,7 +313,8 @@ private enum class LibrarySection(val title: String) {
     ALBUMS("Альбомы"),
     ARTISTS("Исполнители"),
     GENRES("Жанры"),
-    SEARCH("Поиск")
+    SEARCH("Поиск"),
+    QUEUE("Очередь")
 }
 
 private sealed interface LibraryRoute {
@@ -328,6 +334,7 @@ private data class ArtistContent(val artist: CatalogueArtist, val albums: List<C
 private data class AlbumGroupContent(val album: CatalogueAlbumGroup, val releases: List<CatalogueRelease>) : LibraryContent
 private data class ReleaseContent(val release: CatalogueReleaseDetail) : LibraryContent
 private data class TrackContent(val track: CatalogueTrackDetail, val files: List<CatalogueAudioFile>) : LibraryContent
+private data class QueueContent(val overview: QueueOverview) : LibraryContent
 
 @Composable
 fun MusicLibraryScreen(
@@ -340,6 +347,18 @@ fun MusicLibraryScreen(
     val api = remember(serverUrl) { CatalogueApiFactory.create(serverUrl) }
     val authorization = remember(accessToken) { "Bearer $accessToken" }
     val playback = rememberMusicPlayback(serverUrl, accessToken)
+    val context = LocalContext.current
+    val deviceId = remember {
+        context.getSharedPreferences("music_app", android.content.Context.MODE_PRIVATE)
+            .getString("device_id", "") ?: ""
+    }
+    val queueRepository = remember(serverUrl, accessToken, deviceId) {
+        QueueRepository(context, serverUrl, accessToken, deviceId)
+    }
+    val scope = rememberCoroutineScope()
+
+    var queueOverview by remember { mutableStateOf<QueueOverview?>(null) }
+    var queueStatusMessage by remember { mutableStateOf<String?>(null) }
 
     var section by remember { mutableStateOf(LibrarySection.ALBUMS) }
     var route by remember { mutableStateOf<LibraryRoute>(LibraryRoute.Home) }
@@ -350,7 +369,7 @@ fun MusicLibraryScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(serverUrl, accessToken, route, section, searchRequest, refreshTrigger) {
+    LaunchedEffect(serverUrl, accessToken, route, section, searchRequest, refreshTrigger, queueRepository) {
         if (route == LibraryRoute.Home &&
             section == LibrarySection.SEARCH &&
             searchRequest == 0
@@ -391,6 +410,10 @@ fun MusicLibraryScreen(
                                 SearchContent(page.items, page.page.total)
                             }
                         }
+                        LibrarySection.QUEUE -> {
+                            requestPath = "GET /api/v1/queue"
+                            QueueContent(queueRepository.loadOverview())
+                        }
                     }
                     is LibraryRoute.Artist -> {
                         requestPath = "GET /api/v1/artists/{artistId}"
@@ -428,6 +451,12 @@ fun MusicLibraryScreen(
                 }
             }
             content = loaded
+            if (loaded is QueueContent) {
+                queueOverview = loaded.overview
+                queueStatusMessage = if (loaded.overview.isOfflineCopy) {
+                    "Показана локальная копия очереди. Непереданные изменения останутся на устройстве."
+                } else null
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -465,6 +494,15 @@ fun MusicLibraryScreen(
             ) {
                 Text(if (isLoggingOut) "Выход…" else "Выйти")
             }
+        }
+
+        if (queueStatusMessage != null) {
+            Text(
+                queueStatusMessage ?: "",
+                color = MaterialTheme.colorScheme.secondary,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
         }
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -583,9 +621,171 @@ fun MusicLibraryScreen(
                     serverUrl,
                     accessToken
                 ) { route = LibraryRoute.Track(it); content = null }
-                is TrackContent -> TrackDetails(current.track, current.files) { file ->
-                    playback.play(file, current.track.title)
-                }
+                is TrackContent -> TrackDetails(
+                    current.track,
+                    current.files,
+                    onPlayFile = { file -> playback.play(file, current.track.title) },
+                    onAddToQueue = { file ->
+                        scope.launch {
+                            try {
+                                val result = queueRepository.addFile(file, current.track.title)
+                                queueStatusMessage = result.message
+                                if (section == LibrarySection.QUEUE) {
+                                    val overview = queueRepository.loadOverview()
+                                    queueOverview = overview
+                                    content = QueueContent(overview)
+                                }
+                            } catch (error: Exception) {
+                                queueStatusMessage = error.message ?: "Не удалось добавить композицию в очередь."
+                            }
+                        }
+                    }
+                )
+                is QueueContent -> QueueSection(
+                    overview = current.overview,
+                    onPlayAll = {
+                        val active = current.overview.activeQueue
+                        if (active != null) {
+                            scope.launch {
+                                try {
+                                    val ordered = queueRepository.playbackItems(active.queueId)
+                                    val state = queueOverview?.playbackState
+                                    val startId = state?.currentItemId
+                                        ?.takeIf { id -> ordered.any { it.itemId == id } }
+                                        ?: ordered.firstOrNull()?.itemId
+                                    playback.playQueue(
+                                        ordered,
+                                        startId,
+                                        state?.positionMs ?: 0L,
+                                        state?.repeatMode ?: "off"
+                                    )
+                                    if (startId != null) {
+                                        queueRepository.updatePlaybackState(
+                                            active.queueId, startId, state?.positionMs ?: 0L,
+                                            true, state?.shuffleEnabled ?: false, state?.repeatMode ?: "off"
+                                        )
+                                    }
+                                } catch (error: Exception) {
+                                    queueStatusMessage = error.message ?: "Не удалось запустить очередь."
+                                }
+                            }
+                        }
+                    },
+                    onPlayItem = { item ->
+                        val active = current.overview.activeQueue
+                        if (active != null) {
+                            scope.launch {
+                                try {
+                                    val ordered = queueRepository.playbackItems(active.queueId)
+                                    playback.playQueue(ordered, item.itemId, 0L, current.overview.playbackState?.repeatMode ?: "off")
+                                    queueRepository.updatePlaybackState(
+                                        active.queueId, item.itemId, 0L, true,
+                                        current.overview.playbackState?.shuffleEnabled ?: false,
+                                        current.overview.playbackState?.repeatMode ?: "off"
+                                    )
+                                } catch (error: Exception) {
+                                    queueStatusMessage = error.message ?: "Не удалось запустить композицию."
+                                }
+                            }
+                        }
+                    },
+                    onRemove = { item ->
+                        scope.launch {
+                            try {
+                                val result = queueRepository.removeItem(item.queueId, item.itemId)
+                                queueStatusMessage = result.message
+                                val overview = queueRepository.loadOverview()
+                                queueOverview = overview
+                                content = QueueContent(overview)
+                            } catch (error: Exception) {
+                                queueStatusMessage = error.message ?: "Не удалось удалить композицию."
+                            }
+                        }
+                    },
+                    onActivate = { queue ->
+                        scope.launch {
+                            try {
+                                playback.stop()
+                                val overview = queueRepository.activateQueue(queue.queueId)
+                                queueOverview = overview
+                                content = QueueContent(overview)
+                                queueStatusMessage = "Открыта очередь «${queue.name ?: "Автоматическая"}»."
+                            } catch (error: Exception) {
+                                queueStatusMessage = error.message ?: "Не удалось открыть очередь."
+                            }
+                        }
+                    },
+                    onCreateQueue = {
+                        scope.launch {
+                            try {
+                                playback.stop()
+                                val overview = queueRepository.createAutomaticQueue()
+                                queueOverview = overview
+                                content = QueueContent(overview)
+                                queueStatusMessage = "Создана новая автоматическая очередь."
+                            } catch (error: Exception) {
+                                queueStatusMessage = error.message ?: "Не удалось создать очередь."
+                            }
+                        }
+                    },
+                    onSaveQueue = { name ->
+                        scope.launch {
+                            try {
+                                val result = queueRepository.saveActiveQueue(name)
+                                queueStatusMessage = result.message
+                                val overview = queueRepository.loadOverview()
+                                queueOverview = overview
+                                content = QueueContent(overview)
+                            } catch (error: Exception) {
+                                queueStatusMessage = error.message ?: "Не удалось сохранить очередь."
+                            }
+                        }
+                    },
+                    onToggleShuffle = {
+                        val active = current.overview.activeQueue
+                        if (active != null) scope.launch {
+                            try {
+                                val state = queueOverview?.playbackState
+                                val enable = !(state?.shuffleEnabled ?: false)
+                                val ordered = queueRepository.setShuffleEnabled(active.queueId, state?.currentItemId, enable)
+                                val overview = queueRepository.loadOverview()
+                                queueOverview = overview
+                                content = QueueContent(overview)
+                                val updatedState = overview.playbackState
+                                playback.playQueue(
+                                    ordered,
+                                    updatedState?.currentItemId,
+                                    updatedState?.positionMs ?: 0L,
+                                    updatedState?.repeatMode ?: "off"
+                                )
+                            } catch (error: Exception) {
+                                queueStatusMessage = error.message ?: "Не удалось изменить перемешивание."
+                            }
+                        }
+                    },
+                    onCycleRepeat = {
+                        val active = current.overview.activeQueue
+                        if (active != null) scope.launch {
+                            try {
+                                val oldMode = queueOverview?.playbackState?.repeatMode ?: "off"
+                                val nextMode = when (oldMode) {
+                                    "off" -> "all"
+                                    "all" -> "one"
+                                    else -> "off"
+                                }
+                                queueRepository.setRepeatMode(active.queueId, nextMode)
+                                playback.setRepeatMode(nextMode)
+                                val overview = queueRepository.loadOverview()
+                                queueOverview = overview
+                                content = QueueContent(overview)
+                            } catch (error: Exception) {
+                                queueStatusMessage = error.message ?: "Не удалось изменить повтор."
+                            }
+                        }
+                    },
+                    onNext = { playback.next() },
+                    onPrevious = { playback.previous() }
+                )
                 null -> Box(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     contentAlignment = Alignment.Center
@@ -824,7 +1024,8 @@ private fun ColumnScope.ReleaseDetails(
 private fun ColumnScope.TrackDetails(
     track: CatalogueTrackDetail,
     files: List<CatalogueAudioFile>,
-    onPlayFile: (CatalogueAudioFile) -> Unit
+    onPlayFile: (CatalogueAudioFile) -> Unit,
+    onAddToQueue: (CatalogueAudioFile) -> Unit
 ) {
     Text(track.title, style = MaterialTheme.typography.headlineSmall)
     Text("Композиция ${track.trackNumberText}")
@@ -861,11 +1062,19 @@ private fun ColumnScope.TrackDetails(
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            onClick = { onPlayFile(file) },
-                            enabled = file.scanStatus == "indexed"
-                        ) {
-                            Text("Слушать")
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Button(
+                                onClick = { onPlayFile(file) },
+                                enabled = file.scanStatus == "indexed"
+                            ) {
+                                Text("Слушать")
+                            }
+                            TextButton(
+                                onClick = { onAddToQueue(file) },
+                                enabled = file.scanStatus == "indexed"
+                            ) {
+                                Text("В очередь")
+                            }
                         }
                     }
                 }
