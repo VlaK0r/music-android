@@ -149,7 +149,8 @@ private data class MusicPlaybackController(
         items: List<QueueItemEntity>,
         startItemId: String? = null,
         positionMs: Long = 0L,
-        repeatMode: String = "off"
+        repeatMode: String = "off",
+        autoPlay: Boolean = true
     ) {
         val player = controller ?: return
         if (items.isEmpty()) {
@@ -178,7 +179,7 @@ private data class MusicPlaybackController(
         setRepeatMode(repeatMode)
         player.setMediaItems(mediaItems, startIndex, positionMs.coerceAtLeast(0L))
         player.prepare()
-        player.play()
+        if (autoPlay) player.play() else player.pause()
     }
 
     fun setRepeatMode(mode: String) {
@@ -909,11 +910,39 @@ fun MusicLibraryScreen(
                     onRemove = { item ->
                         scope.launch {
                             try {
+                                val currentPlayer = playback.controller
+                                val playingItemId = currentPlayer?.currentMediaItem?.mediaId
+                                val currentPosition = currentPlayer?.currentPosition ?: 0L
+                                val wasPlaying = currentPlayer?.isPlaying == true
                                 val result = queueRepository.removeItem(item.queueId, item.itemId)
                                 queueStatusMessage = result.message
                                 val overview = queueRepository.loadOverview()
                                 queueOverview = overview
                                 content = QueueContent(overview)
+                                if (playingItemId == item.itemId) {
+                                    val nextId = overview.playbackState?.currentItemId
+                                    if (nextId != null) {
+                                        val ordered = queueRepository.playbackItems(item.queueId)
+                                        playback.playQueue(
+                                            ordered,
+                                            nextId,
+                                            0L,
+                                            overview.playbackState?.repeatMode ?: "off",
+                                            autoPlay = wasPlaying
+                                        )
+                                    } else {
+                                        playback.stop()
+                                    }
+                                } else if (playingItemId != null) {
+                                    val ordered = queueRepository.playbackItems(item.queueId)
+                                    playback.playQueue(
+                                        ordered,
+                                        playingItemId,
+                                        currentPosition,
+                                        overview.playbackState?.repeatMode ?: "off",
+                                        autoPlay = wasPlaying
+                                    )
+                                }
                             } catch (error: Exception) {
                                 queueStatusMessage = error.message ?: "Не удалось удалить композицию."
                             }
@@ -969,12 +998,15 @@ fun MusicLibraryScreen(
                                 queueOverview = overview
                                 content = QueueContent(overview)
                                 val updatedState = overview.playbackState
-                                playback.playQueue(
-                                    ordered,
-                                    updatedState?.currentItemId,
-                                    updatedState?.positionMs ?: 0L,
-                                    updatedState?.repeatMode ?: "off"
-                                )
+                                if (updatedState?.currentItemId != null) {
+                                    playback.playQueue(
+                                        ordered,
+                                        updatedState.currentItemId,
+                                        updatedState.positionMs,
+                                        updatedState.repeatMode,
+                                        autoPlay = updatedState.isPlaying
+                                    )
+                                }
                             } catch (error: Exception) {
                                 queueStatusMessage = error.message ?: "Не удалось изменить перемешивание."
                             }
@@ -1293,7 +1325,7 @@ private fun ColumnScope.QueueSection(
             )
             Button(
                 onClick = { onSaveQueue(saveName.trim()) },
-                enabled = saveName.isNotBlank() && !overview.isOfflineCopy
+                enabled = saveName.isNotBlank()
             ) {
                 Text("Сохранить")
             }
