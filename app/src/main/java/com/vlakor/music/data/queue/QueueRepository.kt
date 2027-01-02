@@ -269,6 +269,61 @@ class QueueRepository(
         }
     }
 
+    suspend fun setShuffleEnabled(
+        queueId: String,
+        currentItemId: String?,
+        enabled: Boolean
+    ): List<QueueItemEntity> {
+        val items = dao.getItems(queueId)
+        val current = dao.getDeviceState(deviceId, queueId)
+            ?: requireBody(api.getQueueState(authorization, queueId))
+                .toEntity(deviceId, null)
+        val itemIds = items.map { it.itemId }
+        val orderedIds = if (!enabled) {
+            itemIds
+        } else {
+            val stored = current.shuffleOrderJson?.let {
+                runCatching { gson.fromJson(it, Array<String>::class.java).toList() }.getOrNull()
+            }.orEmpty()
+            val valid = stored.filter { it in itemIds }.distinct().toMutableList()
+            val missing = itemIds.filterNot { it in valid }.toMutableList()
+            java.util.Collections.shuffle(missing)
+            valid.addAll(missing)
+            if (currentItemId != null && currentItemId in valid) {
+                valid.remove(currentItemId)
+                valid.add(0, currentItemId)
+            }
+            valid
+        }
+        updatePlaybackState(
+            queueId = queueId,
+            currentItemId = currentItemId,
+            positionMs = current.positionMs,
+            isPlaying = current.isPlaying,
+            shuffleEnabled = enabled,
+            repeatMode = current.repeatMode,
+            shuffleOrderJson = gson.toJson(orderedIds)
+        )
+        val byId = items.associateBy { it.itemId }
+        return orderedIds.mapNotNull { byId[it] }
+    }
+
+    suspend fun setRepeatMode(queueId: String, repeatMode: String) {
+        require(repeatMode in setOf("off", "one", "all")) { "Неизвестный режим повтора." }
+        val current = dao.getDeviceState(deviceId, queueId)
+            ?: requireBody(api.getQueueState(authorization, queueId))
+                .toEntity(deviceId, null)
+        updatePlaybackState(
+            queueId = queueId,
+            currentItemId = current.currentItemId,
+            positionMs = current.positionMs,
+            isPlaying = current.isPlaying,
+            shuffleEnabled = current.shuffleEnabled,
+            repeatMode = repeatMode,
+            shuffleOrderJson = current.shuffleOrderJson
+        )
+    }
+
     suspend fun consumeItem(
         queueId: String,
         itemId: String,
