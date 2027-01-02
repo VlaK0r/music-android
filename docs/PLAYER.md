@@ -23,6 +23,7 @@
 - Room is the local source of truth for immediate player operation and offline edits.
 - The server is the shared source of truth for queue contents and queue names.
 - Sync queue item additions, removals, ordering, and consumption using stable occurrence IDs and queue revisions.
+- A repeated queue-add with the same item ID, queue, file, and insertion position is an acknowledgement of the same operation. Handle `200` as an already-present item and `204` as an already-accepted item that was subsequently removed; refresh the shared queue before clearing dependent local state.
 - Retry transient network failures with bounded backoff; do not discard pending local changes.
 - When a revision conflict is returned, fetch the current server queue and reconcile pending operations by item ID. Never replace the server queue with a stale whole-queue copy.
 - Refresh the queue when the app resumes, when the active queue is opened, after a local mutation, and while another device may be editing it.
