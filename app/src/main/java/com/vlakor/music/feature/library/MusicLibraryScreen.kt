@@ -144,6 +144,66 @@ private data class MusicPlaybackController(
         }
     }
 
+    fun playQueue(
+        items: List<QueueItemEntity>,
+        startItemId: String? = null,
+        positionMs: Long = 0L,
+        repeatMode: String = "off"
+    ) {
+        val player = controller ?: return
+        if (items.isEmpty()) {
+            player.clearMediaItems()
+            return
+        }
+        val mediaItems = items.map { item ->
+            val title = item.displayTitle
+                ?.takeIf { it.isNotBlank() }
+                ?: item.fileName.substringBeforeLast('.', item.fileName)
+            MediaItem.Builder()
+                .setMediaId(item.itemId)
+                .setUri(resolveStreamUrl(serverUrl, item.streamUrl))
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(title)
+                        .setSubtitle(item.fileName)
+                        .build()
+                )
+                .build()
+        }
+        val startIndex = items.indexOfFirst { it.itemId == startItemId }.let {
+            if (it < 0) 0 else it
+        }
+        player.shuffleModeEnabled = false
+        setRepeatMode(repeatMode)
+        player.setMediaItems(mediaItems, startIndex, positionMs.coerceAtLeast(0L))
+        player.prepare()
+        player.play()
+    }
+
+    fun setRepeatMode(mode: String) {
+        controller?.repeatMode = when (mode) {
+            "one" -> Player.REPEAT_MODE_ONE
+            "all" -> Player.REPEAT_MODE_ALL
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
+
+    fun next() {
+        val player = controller ?: return
+        if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)) {
+            player.seekToNextMediaItem()
+        }
+    }
+
+    fun previous() {
+        val player = controller ?: return
+        if (player.currentPosition > 5_000L) {
+            player.seekTo(0L)
+        } else if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)) {
+            player.seekToPreviousMediaItem()
+        }
+    }
+
     fun stop() {
         controller?.stop()
     }
@@ -229,7 +289,9 @@ private fun PlaybackBar(
     state: PlaybackUiState,
     connectionError: String?,
     onToggle: () -> Unit,
-    onSeek: (Float) -> Unit
+    onSeek: (Float) -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -259,9 +321,11 @@ private fun PlaybackBar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(formatDuration(state.positionMs), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = onPrevious) { Text("◀") }
                     Button(onClick = onToggle) {
                         Text(if (state.isPlaying) "Пауза" else "Продолжить")
                     }
+                    TextButton(onClick = onNext) { Text("▶") }
                     Text(formatDuration(state.durationMs), style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -800,7 +864,9 @@ fun MusicLibraryScreen(
             state = playback.uiState,
             connectionError = playback.connectionError,
             onToggle = { playback.togglePlayback() },
-            onSeek = { playback.seekTo(it) }
+            onSeek = { playback.seekTo(it) },
+            onPrevious = { playback.previous() },
+            onNext = { playback.next() }
         )
     }
 }
