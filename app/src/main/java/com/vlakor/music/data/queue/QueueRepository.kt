@@ -180,6 +180,8 @@ class QueueRepository(
 
     suspend fun removeItem(queueId: String, itemId: String): QueueMutationResult {
         val queue = dao.getQueue(queueId) ?: throw IOException("Очередь не найдена.")
+        val previousItems = dao.getItems(queueId)
+        val currentState = dao.getDeviceState(deviceId, queueId)
         val operation = PendingQueueOperationEntity(
             operationId = UUID.randomUUID().toString(),
             queueId = queueId,
@@ -187,9 +189,47 @@ class QueueRepository(
             payloadJson = gson.toJson(DeleteQueueOperationPayload(itemId)),
             createdAtEpochMs = System.currentTimeMillis()
         )
-        dao.clearPendingOperations(queueId, OP_STATE)
         dao.removeLocalItemAndOperation(queueId, itemId, operation)
         dao.putQueue(queue.copy(itemCount = (queue.itemCount - 1).coerceAtLeast(0)))
+
+        if (currentState?.currentItemId == itemId) {
+            val remaining = previousItems.filterNot { it.itemId == itemId }
+            val orderedRemaining = if (currentState.shuffleEnabled) {
+                val shuffledIds = currentState.shuffleOrderJson?.let {
+                    runCatching { gson.fromJson(it, Array<String>::class.java).toList() }.getOrNull()
+                }.orEmpty()
+                val byId = remaining.associateBy { it.itemId }
+                shuffledIds.mapNotNull { byId[it] } + remaining.filterNot { it.itemId in shuffledIds }
+            } else {
+                remaining
+            }
+            val oldOrder = if (currentState.shuffleEnabled) {
+                currentState.shuffleOrderJson?.let {
+                    runCatching { gson.fromJson(it, Array<String>::class.java).toList() }.getOrNull()
+                }.orEmpty()
+            } else {
+                previousItems.map { it.itemId }
+            }
+            val oldIndex = oldOrder.indexOf(itemId)
+            val survivingOrder = orderedRemaining.map { it.itemId }
+            val nextId = if (survivingOrder.isEmpty()) {
+                null
+            } else {
+                val nextInOrder = oldOrder.drop((oldIndex + 1).coerceAtLeast(0))
+                    .firstOrNull { it in survivingOrder }
+                nextInOrder ?: if (currentState.repeatMode == "all") survivingOrder.first() else null
+            }
+            updatePlaybackState(
+                queueId = queueId,
+                currentItemId = nextId,
+                positionMs = 0L,
+                isPlaying = currentState.isPlaying && nextId != null,
+                shuffleEnabled = currentState.shuffleEnabled,
+                repeatMode = currentState.repeatMode,
+                shuffleOrderJson = currentState.shuffleOrderJson
+            )
+        }
+
         return try {
             flushPendingOperations()
             QueueMutationResult(true, "Композиция удалена из очереди.")
@@ -197,6 +237,7 @@ class QueueRepository(
             QueueMutationResult(false, "Удалено локально. Изменение синхронизируется при восстановлении соединения.")
         }
     }
+
 
     suspend fun saveActiveQueue(name: String): QueueMutationResult {
         val queue = dao.getActiveQueue() ?: throw IOException("Активная очередь не найдена.")
