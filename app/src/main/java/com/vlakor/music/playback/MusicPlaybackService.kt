@@ -28,7 +28,7 @@ class MusicPlaybackService : MediaLibraryService() {
             ?: throw IllegalStateException("A signed-in session is required for playback.")
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("Music Android/0.4.0")
+            .setUserAgent("Music Android/0.5.0")
             .setConnectTimeoutMs(30_000)
             .setReadTimeoutMs(60_000)
             .setAllowCrossProtocolRedirects(false)
