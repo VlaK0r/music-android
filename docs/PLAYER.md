@@ -15,7 +15,8 @@
 - The current queue and pending mutations are persisted locally. Queue contents synchronize with the server; playback position/state remain per device and per queue. Switching away from a queue preserves that device's cursor so reopening restores the previous position.
 - Manually saving the current queue requires a name entered by the user. It names the same mutable queue, not a frozen snapshot.
 - Switching to another queue preserves the previous queue and changes only this device's active queue reference.
-- A completed or explicitly advanced entry is removed from the shared queue through the consume operation; local playback state then advances.
+- With repeat off, natural completion removes the current occurrence through consume. With repeat one, natural completion restarts that same occurrence without consuming it. With repeat all, natural completion advances through this device's persisted linear/shuffle order and wraps to its first surviving occurrence without changing shared queue contents. An explicit Next always consumes the current occurrence, regardless of repeat mode.
+- If a refreshed queue no longer contains this device's current item because another device removed it, reconcile against the previous Room queue and persisted shuffle order: choose the next surviving occurrence, wrap only for repeat all, reset position, and persist the corrected cursor using the server's expected device-state revision. If no successor remains, clear current_item_id and pause. Never send a stale item ID.
 - Concurrent edits use the server queue revision. A stale mutation must refresh and reconcile rather than overwrite newer server data.
 - Reconnect and resume behavior must be explicit and testable.
 
@@ -27,7 +28,7 @@
 - A repeated queue-add with the same item ID, queue, file, and insertion position is an acknowledgement of the same operation. Handle `200` as an already-present item and `204` as an already-accepted item that was subsequently removed; refresh the shared queue before clearing dependent local state.
 - Retry transient network failures with bounded backoff; do not discard pending local changes.
 - When a revision conflict is returned, fetch the current server queue and reconcile pending operations by item ID. Never replace the server queue with a stale whole-queue copy.
-- Refresh the queue when the app resumes, when the active queue is opened, after a local mutation, and while another device may be editing it.
+- Refresh the queue when the app resumes, when the active queue is opened, after a local mutation, and while another device may be editing it. After refresh, reconcile the local cursor and shuffle order against the new occurrence IDs before resuming playback.
 - Store playback position and transport state against the local device ID. Opening the same queue on another device must not seek or start/stop this device. Each device also retains its own cursor for the queue when it switches temporarily to another queue.
 
 ## 3. Bluetooth and audio route changes
