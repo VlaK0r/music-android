@@ -45,10 +45,12 @@ private data class AddQueueOperationPayload(
 )
 
 private data class DeleteQueueOperationPayload(val itemId: String)
+private data class ConsumeQueueOperationPayload(val itemId: String, val nextItemId: String)
 private data class SaveQueueOperationPayload(val name: String)
 
 private const val OP_ADD = "ADD_ITEM"
 private const val OP_DELETE = "DELETE_ITEM"
+private const val OP_CONSUME = "CONSUME_ITEM"
 private const val OP_SAVE = "SAVE_QUEUE"
 private const val OP_STATE = "PLAYBACK_STATE"
 
@@ -224,6 +226,7 @@ class QueueRepository(
             when (operation.operationType) {
                 OP_ADD -> syncAdd(operation)
                 OP_DELETE -> syncDelete(operation)
+                OP_CONSUME -> syncConsume(operation)
                 OP_SAVE -> syncSave(operation)
                 OP_STATE -> syncState(operation)
             }
@@ -345,35 +348,43 @@ class QueueRepository(
         itemId: String,
         nextItemId: String
     ): QueueOverview {
-        var queue = requireBody(api.getQueue(authorization, queueId))
-        var response = api.consumeQueueItem(
-            authorization,
-            etag(queue.revision),
-            QueueConsumeRequest(queueId, itemId, nextItemId)
+        val queue = dao.getQueue(queueId) ?: throw IOException("Очередь не найдена.")
+        val currentState = dao.getDeviceState(deviceId, queueId)
+        val operation = PendingQueueOperationEntity(
+            operationId = UUID.randomUUID().toString(),
+            queueId = queueId,
+            operationType = OP_CONSUME,
+            payloadJson = gson.toJson(ConsumeQueueOperationPayload(itemId, nextItemId)),
+            createdAtEpochMs = System.currentTimeMillis()
         )
-        if (response.code() == 409) {
-            refreshQueueItems(queueId, queue.toEntity(dao.getQueue(queueId)?.isActive == true))
-            queue = requireBody(api.getQueue(authorization, queueId))
-            response = api.consumeQueueItem(
-                authorization,
-                etag(queue.revision),
-                QueueConsumeRequest(queueId, itemId, nextItemId)
+        dao.removeLocalItemAndOperation(queueId, itemId, operation)
+        dao.putQueue(queue.copy(itemCount = (queue.itemCount - 1).coerceAtLeast(0)))
+        if (currentState != null && currentState.currentItemId == itemId) {
+            dao.putDeviceState(
+                currentState.copy(
+                    currentItemId = nextItemId.takeIf { it.isNotBlank() },
+                    positionMs = 0L,
+                    isPlaying = nextItemId.isNotBlank()
+                )
             )
         }
-        val consumed = requireBody(response)
-        val updatedQueue = consumed.queue.toEntity(dao.getQueue(queueId)?.isActive == true)
-        val items = refreshQueueItems(queueId, updatedQueue)
-        consumed.playbackState.toEntity(deviceId, dao.getDeviceState(deviceId, queueId))
-            .let { dao.putDeviceState(it) }
+        try {
+            flushPendingOperations()
+        } catch (_: IOException) {
+            // The occurrence has been removed locally and the exact consume
+            // request remains in the outbox for an idempotent retry.
+        }
+        val active = dao.getActiveQueue()
         return QueueOverview(
-            activeQueue = dao.getActiveQueue(),
+            activeQueue = active,
             queues = dao.observeQueues().first(),
-            items = items,
+            items = dao.getItems(queueId),
             playbackState = dao.getDeviceState(deviceId, queueId),
-            isOfflineCopy = false,
+            isOfflineCopy = dao.pendingOperations().any { it.queueId == queueId && it.operationType == OP_CONSUME },
             pendingOperations = dao.pendingOperations().size
         )
     }
+
 
     private suspend fun loadCurrentWithoutFlush(): QueueOverview {
         val current = requireBody(api.getCurrentQueue(authorization))
@@ -483,6 +494,34 @@ class QueueRepository(
         dao.acknowledgeOperation(operation.operationId)
         val latest = requireBody(api.getQueue(authorization, operation.queueId))
         refreshQueueItems(operation.queueId, latest.toEntity(dao.getQueue(operation.queueId)?.isActive == true))
+    }
+
+    private suspend fun syncConsume(operation: PendingQueueOperationEntity) {
+        val payload = gson.fromJson(operation.payloadJson, ConsumeQueueOperationPayload::class.java)
+        var queue = requireBody(api.getQueue(authorization, operation.queueId))
+        var response = api.consumeQueueItem(
+            authorization,
+            etag(queue.revision),
+            QueueConsumeRequest(operation.queueId, payload.itemId, payload.nextItemId)
+        )
+        if (response.code() == 409) {
+            refreshQueueItems(
+                operation.queueId,
+                queue.toEntity(dao.getQueue(operation.queueId)?.isActive == true)
+            )
+            queue = requireBody(api.getQueue(authorization, operation.queueId))
+            response = api.consumeQueueItem(
+                authorization,
+                etag(queue.revision),
+                QueueConsumeRequest(operation.queueId, payload.itemId, payload.nextItemId)
+            )
+        }
+        val consumed = requireBody(response)
+        val updatedQueue = consumed.queue.toEntity(dao.getQueue(operation.queueId)?.isActive == true)
+        refreshQueueItems(operation.queueId, updatedQueue)
+        consumed.playbackState.toEntity(deviceId, dao.getDeviceState(deviceId, operation.queueId))
+            .let { dao.putDeviceState(it) }
+        dao.acknowledgeOperation(operation.operationId)
     }
 
     private suspend fun syncSave(operation: PendingQueueOperationEntity) {
