@@ -13,17 +13,26 @@ Android client for the self-hosted Music Server.
 
 ## Project status
 
-**Stage:** server connection and native authentication are implemented in version 0.2.0. Music browsing, queue synchronization, and playback are still under development.
+**Stage:** version 0.3.2. Server connection, native authentication, and the first catalogue browser are implemented. Artwork loading includes a visible fallback for missing or unavailable images. Queue synchronization and audio playback are still under development.
 
 ## Implemented
 
 - HTTPS server URL entry and validation.
 - Public server identity check through `GET /api/v1/server`.
-- Server identity verification before restoring a stored session.
-- Native login through `POST /api/v1/auth/login`.
+- Native login, session restore, and logout.
 - Bearer-token encryption at rest using Android Keystore (AES-GCM).
-- Session restoration and logout.
+- Authenticated catalogue browsing: artists, album groups, genres, and search.
+- Navigation from artist to albums, album group to editions, and edition to track listing.
+- Track detail view with the real audio-file variants reported by the server.
+- Authenticated album-artwork loading.
 - APK builds and unit tests in GitHub Actions.
+
+## Not implemented yet
+
+- Playback controls and Media3 controller integration.
+- Automatic and manually named queues in the Android UI.
+- Room-backed queue synchronization and offline outbox.
+- Background playback, gapless transitions, ReplayGain, and Bluetooth route recovery.
 
 ## Documentation
 
@@ -34,15 +43,14 @@ Android client for the self-hosted Music Server.
 - [Shared server API contract](https://github.com/VlaK0r/music-server/blob/main/docs/API_CONTRACT.md)
 - [Metadata compatibility policy](https://github.com/VlaK0r/music-server/blob/main/docs/METADATA.md)
 
-## Initial technology direction
+## Technology
 
-- Kotlin
-- Jetpack Compose
+- Kotlin and Jetpack Compose
 - AndroidX Media3 / ExoPlayer
-- MediaLibraryService and MediaLibrarySession
-- Room for cached catalogue data, local queue state, and pending queue sync
+- Room for local queue persistence and offline operations
 - DataStore for preferences
 - Retrofit / OkHttp for API communication
+- Coil for authenticated artwork loading
 
 ## Design principles
 

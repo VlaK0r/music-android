@@ -14,13 +14,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,6 +35,7 @@ import com.vlakor.music.data.network.ServerApiFactory
 import com.vlakor.music.data.network.ServerInfo
 import com.vlakor.music.data.network.ServerUrl
 import com.vlakor.music.data.security.SecureTokenStore
+import com.vlakor.music.feature.library.MusicLibraryScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -159,71 +158,63 @@ private fun ServerSetupScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text("Music", style = MaterialTheme.typography.headlineLarge)
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            "Подключение к личному музыкальному серверу",
-            style = MaterialTheme.typography.titleMedium
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-
-        if (signedInUser != null) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Вход выполнен", style = MaterialTheme.typography.titleMedium)
-                    Text(signedInUser ?: "")
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("Сервер: " + (serverInfo?.applicationVersion ?: "подключён"))
-                    Text("API: " + (serverInfo?.apiVersion ?: ""))
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(
-                        onClick = {
-                            val currentApi = api
-                            val currentToken = accessToken
-                            scope.launch {
-                                busyAction = "logout"
-                                var serverConfirmed = false
-                                try {
-                                    if (currentApi != null && currentToken != null) {
-                                        withContext(Dispatchers.IO) {
-                                            val response = currentApi.logout("Bearer " + currentToken)
-                                            if (!response.isSuccessful) {
-                                                throw IOException("HTTP " + response.code())
-                                            }
-                                        }
-                                        serverConfirmed = true
-                                    }
-                                } catch (_: Exception) {
-                                    serverConfirmed = false
-                                } finally {
-                                    withContext(Dispatchers.IO) { tokenStore.clear() }
-                                    accessToken = null
-                                    signedInUser = null
-                                    password = ""
-                                    busyAction = null
-                                    messageIsError = !serverConfirmed
-                                    message = if (serverConfirmed) {
-                                        "Сессия завершена."
-                                    } else {
-                                        "Токен удалён с устройства, но сервер не подтвердил завершение сессии."
-                                    }
+    if (signedInUser != null && !accessToken.isNullOrBlank()) {
+        val currentUsername = signedInUser ?: ""
+        val currentToken = accessToken ?: ""
+        MusicLibraryScreen(
+            serverUrl = serverUrl,
+            accessToken = currentToken,
+            username = currentUsername,
+            isLoggingOut = busyAction == "logout",
+            onLogout = {
+                val currentApi = api
+                scope.launch {
+                    busyAction = "logout"
+                    var serverConfirmed = false
+                    try {
+                        if (currentApi != null) {
+                            withContext(Dispatchers.IO) {
+                                val response = currentApi.logout("Bearer " + currentToken)
+                                if (!response.isSuccessful) {
+                                    throw IOException("HTTP " + response.code())
                                 }
                             }
-                        },
-                        enabled = busyAction == null
-                    ) {
-                        Text(if (busyAction == "logout") "Выход…" else "Выйти")
+                            serverConfirmed = true
+                        }
+                    } catch (_: Exception) {
+                        serverConfirmed = false
+                    } finally {
+                        withContext(Dispatchers.IO) { tokenStore.clear() }
+                        accessToken = null
+                        signedInUser = null
+                        password = ""
+                        busyAction = null
+                        messageIsError = !serverConfirmed
+                        message = if (serverConfirmed) {
+                            "Сессия завершена."
+                        } else {
+                            "Токен удалён с устройства, но сервер не подтвердил завершение сессии."
+                        }
                     }
                 }
             }
-        } else {
+        )
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text("Music", style = MaterialTheme.typography.headlineLarge)
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                "Подключение к личному музыкальному серверу",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+
             OutlinedTextField(
                 value = serverUrl,
                 onValueChange = {
@@ -288,17 +279,10 @@ private fun ServerSetupScreen(
 
             if (isConnected && serverInfo != null) {
                 Spacer(modifier = Modifier.height(16.dp))
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Сервер доступен", style = MaterialTheme.typography.titleMedium)
-                        Text("Версия: " + serverInfo!!.applicationVersion)
-                        Text("API: " + serverInfo!!.apiVersion)
-                        Text("ID: " + serverInfo!!.serverId.take(8) + "…")
-                        if (serverInfo!!.capabilities.isNotEmpty()) {
-                            Text("Возможности: " + serverInfo!!.capabilities.joinToString())
-                        }
-                    }
-                }
+                Text("Сервер доступен", style = MaterialTheme.typography.titleMedium)
+                Text("Версия: " + serverInfo!!.applicationVersion)
+                Text("API: " + serverInfo!!.apiVersion)
+                Text("ID: " + serverInfo!!.serverId.take(8) + "…")
                 Spacer(modifier = Modifier.height(20.dp))
                 OutlinedTextField(
                     value = username,
@@ -321,8 +305,7 @@ private fun ServerSetupScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 Button(
                     onClick = {
-                        val currentApi = api
-                        if (currentApi == null) return@Button
+                        val currentApi = api ?: return@Button
                         scope.launch {
                             busyAction = "login"
                             message = null
@@ -374,21 +357,19 @@ private fun ServerSetupScreen(
                     }
                 }
             }
-        }
-
-        if (message != null) {
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = message ?: "",
-                color = if (messageIsError) MaterialTheme.colorScheme.error
-                else MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.bodyMedium
-            )
-        }
-
-        if (busyAction == "restore") {
-            Spacer(modifier = Modifier.height(16.dp))
-            Text("Проверяем сохранённое подключение…")
+            if (message != null) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = message ?: "",
+                    color = if (messageIsError) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            if (busyAction == "restore") {
+                Spacer(modifier = Modifier.height(16.dp))
+                Text("Проверяем сохранённое подключение…")
+            }
         }
     }
 }
