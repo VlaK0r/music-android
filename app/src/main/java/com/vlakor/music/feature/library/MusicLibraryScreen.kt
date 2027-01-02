@@ -425,6 +425,162 @@ fun MusicLibraryScreen(
     var queueOverview by remember { mutableStateOf<QueueOverview?>(null) }
     var queueStatusMessage by remember { mutableStateOf<String?>(null) }
 
+    var isConsumingQueueItem by remember { mutableStateOf(false) }
+    val activeQueueId = queueOverview?.activeQueue?.queueId
+    val queueRepeatMode = queueOverview?.playbackState?.repeatMode ?: "off"
+    val queueShuffleEnabled = queueOverview?.playbackState?.shuffleEnabled ?: false
+    val queueShuffleOrder = queueOverview?.playbackState?.shuffleOrderJson
+
+    fun skipToNext() {
+        val activeQueue = queueOverview?.activeQueue
+        val player = playback.controller
+        val currentId = player?.currentMediaItem?.mediaId
+        val currentBelongsToQueue = currentId != null &&
+            queueOverview?.items?.any { it.itemId == currentId } == true
+        if (activeQueue != null && player != null && currentBelongsToQueue && !player.hasNextMediaItem()) {
+            scope.launch {
+                try {
+                    val updated = queueRepository.consumeItem(activeQueue.queueId, currentId!!, "")
+                    queueOverview = updated
+                    if (section == LibrarySection.QUEUE) content = QueueContent(updated)
+                    player.clearMediaItems()
+                    queueStatusMessage = "Последняя композиция удалена из завершённой очереди."
+                } catch (error: Exception) {
+                    queueStatusMessage = error.message ?: "Не удалось завершить текущую композицию в очереди."
+                }
+            }
+        } else {
+            playback.next()
+        }
+    }
+
+    DisposableEffect(
+        playback.controller,
+        activeQueueId,
+        queueRepeatMode,
+        queueShuffleEnabled,
+        queueShuffleOrder
+    ) {
+        val player = playback.controller
+        val queueId = activeQueueId
+        if (player == null || queueId == null) {
+            onDispose { }
+        } else {
+            var previousItemId = player.currentMediaItem?.mediaId
+            var previousItemIndex = player.currentMediaItemIndex
+
+            fun launchConsume(itemId: String, nextItemId: String) {
+                if (isConsumingQueueItem) return
+                isConsumingQueueItem = true
+                scope.launch {
+                    try {
+                        val updated = queueRepository.consumeItem(queueId, itemId, nextItemId)
+                        queueOverview = updated
+                        if (section == LibrarySection.QUEUE) content = QueueContent(updated)
+                        val oldIndex = (0 until player.mediaItemCount).firstOrNull { index ->
+                            player.getMediaItemAt(index).mediaId == itemId
+                        }
+                        if (oldIndex != null) {
+                            player.removeMediaItem(oldIndex)
+                        }
+                        previousItemIndex = player.currentMediaItemIndex
+                        queueStatusMessage = if (updated.isOfflineCopy) {
+                            "Переход сохранён локально и будет отправлен серверу при подключении."
+                        } else {
+                            "Очередь синхронизирована."
+                        }
+                    } catch (error: Exception) {
+                        queueStatusMessage = error.message ?: "Не удалось синхронизировать переход очереди."
+                    } finally {
+                        isConsumingQueueItem = false
+                    }
+                }
+            }
+
+            val listener = object : Player.Listener {
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    val oldId = previousItemId
+                    val oldIndex = previousItemIndex
+                    val newId = mediaItem?.mediaId
+                    val newIndex = player.currentMediaItemIndex
+                    previousItemId = newId
+                    previousItemIndex = newIndex
+                    if (oldId.isNullOrBlank() || newId.isNullOrBlank() || oldId == newId) return
+                    val queueItems = queueOverview?.items.orEmpty()
+                    if (queueItems.none { it.itemId == oldId } || queueItems.none { it.itemId == newId }) return
+
+                    val explicitForward = reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK &&
+                        (newIndex == oldIndex + 1 ||
+                            (queueRepeatMode == "all" && oldIndex == player.mediaItemCount - 1 && newIndex == 0))
+                    val naturalAdvance = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                        queueRepeatMode == "off"
+
+                    if (explicitForward || naturalAdvance) {
+                        launchConsume(oldId, newId)
+                    } else {
+                        scope.launch {
+                            queueRepository.updatePlaybackState(
+                                queueId,
+                                newId,
+                                player.currentPosition,
+                                player.isPlaying,
+                                queueShuffleEnabled,
+                                queueRepeatMode,
+                                queueShuffleOrder
+                            )
+                        }
+                    }
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    val currentId = player.currentMediaItem?.mediaId ?: return
+                    if (queueOverview?.items?.none { it.itemId == currentId } != false) return
+                    scope.launch {
+                        queueRepository.updatePlaybackState(
+                            queueId,
+                            currentId,
+                            player.currentPosition,
+                            isPlaying,
+                            queueShuffleEnabled,
+                            queueRepeatMode,
+                            queueShuffleOrder
+                        )
+                    }
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState != Player.STATE_ENDED || queueRepeatMode != "off") return
+                    val currentId = player.currentMediaItem?.mediaId ?: return
+                    if (queueOverview?.items?.none { it.itemId == currentId } != false) return
+                    launchConsume(currentId, "")
+                    player.clearMediaItems()
+                }
+            }
+            player.addListener(listener)
+            onDispose { player.removeListener(listener) }
+        }
+    }
+
+    LaunchedEffect(playback.controller, activeQueueId, playback.uiState.isPlaying) {
+        val player = playback.controller ?: return@LaunchedEffect
+        val queueId = activeQueueId ?: return@LaunchedEffect
+        while (playback.uiState.isPlaying) {
+            kotlinx.coroutines.delay(10_000)
+            val currentId = player.currentMediaItem?.mediaId ?: continue
+            if (queueOverview?.items?.any { it.itemId == currentId } == true) {
+                queueRepository.updatePlaybackState(
+                    queueId,
+                    currentId,
+                    player.currentPosition,
+                    true,
+                    queueShuffleEnabled,
+                    queueRepeatMode,
+                    queueShuffleOrder
+                )
+            }
+        }
+    }
+
     var section by remember { mutableStateOf(LibrarySection.ALBUMS) }
     var route by remember { mutableStateOf<LibraryRoute>(LibraryRoute.Home) }
     var content by remember { mutableStateOf<LibraryContent?>(null) }
@@ -848,7 +1004,7 @@ fun MusicLibraryScreen(
                             }
                         }
                     },
-                    onNext = { playback.next() },
+                    onNext = { skipToNext() },
                     onPrevious = { playback.previous() }
                 )
                 null -> Box(
@@ -867,7 +1023,7 @@ fun MusicLibraryScreen(
             onToggle = { playback.togglePlayback() },
             onSeek = { playback.seekTo(it) },
             onPrevious = { playback.previous() },
-            onNext = { playback.next() }
+            onNext = { skipToNext() }
         )
     }
 }
