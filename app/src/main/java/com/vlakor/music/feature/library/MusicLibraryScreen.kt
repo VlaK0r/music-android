@@ -425,7 +425,6 @@ fun MusicLibraryScreen(
     var queueOverview by remember { mutableStateOf<QueueOverview?>(null) }
     var queueStatusMessage by remember { mutableStateOf<String?>(null) }
 
-    var isConsumingQueueItem by remember { mutableStateOf(false) }
     val activeQueueId = queueOverview?.activeQueue?.queueId
     val queueRepeatMode = queueOverview?.playbackState?.repeatMode ?: "off"
     val queueShuffleEnabled = queueOverview?.playbackState?.shuffleEnabled ?: false
@@ -459,7 +458,8 @@ fun MusicLibraryScreen(
         activeQueueId,
         queueRepeatMode,
         queueShuffleEnabled,
-        queueShuffleOrder
+        queueShuffleOrder,
+        queueOverview?.items
     ) {
         val player = playback.controller
         val queueId = activeQueueId
@@ -470,8 +470,6 @@ fun MusicLibraryScreen(
             var previousItemIndex = player.currentMediaItemIndex
 
             fun launchConsume(itemId: String, nextItemId: String) {
-                if (isConsumingQueueItem) return
-                isConsumingQueueItem = true
                 scope.launch {
                     try {
                         val updated = queueRepository.consumeItem(queueId, itemId, nextItemId)
@@ -491,8 +489,6 @@ fun MusicLibraryScreen(
                         }
                     } catch (error: Exception) {
                         queueStatusMessage = error.message ?: "Не удалось синхронизировать переход очереди."
-                    } finally {
-                        isConsumingQueueItem = false
                     }
                 }
             }
