@@ -187,6 +187,7 @@ class QueueRepository(
             payloadJson = gson.toJson(DeleteQueueOperationPayload(itemId)),
             createdAtEpochMs = System.currentTimeMillis()
         )
+        dao.clearPendingOperations(queueId, OP_STATE)
         dao.removeLocalItemAndOperation(queueId, itemId, operation)
         dao.putQueue(queue.copy(itemCount = (queue.itemCount - 1).coerceAtLeast(0)))
         return try {
