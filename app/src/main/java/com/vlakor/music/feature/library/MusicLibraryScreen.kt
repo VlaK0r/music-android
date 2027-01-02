@@ -65,6 +65,7 @@ import com.vlakor.music.data.network.CatalogueReleaseDetail
 import com.vlakor.music.data.network.CatalogueSearchResult
 import com.vlakor.music.data.network.CatalogueTrack
 import com.vlakor.music.data.network.CatalogueTrackDetail
+import com.vlakor.music.data.queue.QueueEntity
 import com.vlakor.music.data.queue.QueueItemEntity
 import com.vlakor.music.data.queue.QueueOverview
 import com.vlakor.music.data.queue.QueueRepository
@@ -1080,6 +1081,183 @@ private fun ColumnScope.ReleaseDetails(
                 }
                 items(medium.tracks, key = { it.id }) { track ->
                     TrackRow(track) { onOpenTrack(track.id) }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun ColumnScope.QueueSection(
+    overview: QueueOverview,
+    onPlayAll: () -> Unit,
+    onPlayItem: (QueueItemEntity) -> Unit,
+    onRemove: (QueueItemEntity) -> Unit,
+    onActivate: (QueueEntity) -> Unit,
+    onCreateQueue: () -> Unit,
+    onSaveQueue: (String) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit
+) {
+    var saveName by remember(overview.activeQueue?.queueId) { mutableStateOf("") }
+    val active = overview.activeQueue
+
+    Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
+        if (active == null) {
+            EmptyLibraryMessage("Пока нет доступной очереди. Создайте новую или подключитесь к серверу.")
+            Button(
+                onClick = onCreateQueue,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Создать очередь")
+            }
+            return@Column
+        }
+
+        Text(
+            text = active.name ?: if (active.kind == "saved") "Сохранённая очередь" else "Автоматическая очередь",
+            style = MaterialTheme.typography.titleLarge
+        )
+        Text(
+            "${overview.items.size} композиций • версия ${active.revision}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.secondary
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = saveName,
+                onValueChange = { saveName = it.take(200) },
+                modifier = Modifier.weight(1f),
+                label = { Text("Название сохранённой очереди") },
+                singleLine = true
+            )
+            Button(
+                onClick = { onSaveQueue(saveName.trim()) },
+                enabled = saveName.isNotBlank() && !overview.isOfflineCopy
+            ) {
+                Text("Сохранить")
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            overview.queues.forEach { queue ->
+                val label = queue.name
+                    ?: if (queue.kind == "saved") "Сохранённая" else "Автоматическая"
+                if (queue.isActive) {
+                    Button(onClick = { }) { Text(label) }
+                } else {
+                    TextButton(
+                        onClick = { onActivate(queue) },
+                        enabled = !overview.isOfflineCopy
+                    ) {
+                        Text(label)
+                    }
+                }
+            }
+            TextButton(
+                onClick = onCreateQueue,
+                enabled = !overview.isOfflineCopy
+            ) {
+                Text("+ Новая")
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(onClick = onPlayAll, enabled = overview.items.isNotEmpty()) {
+                Text("Воспроизвести")
+            }
+            TextButton(onClick = onPrevious) { Text("Назад") }
+            TextButton(onClick = onNext) { Text("Далее") }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TextButton(onClick = onToggleShuffle) {
+                Text(if (overview.playbackState?.shuffleEnabled == true) "Перемешивание: вкл." else "Перемешивание: выкл.")
+            }
+            TextButton(onClick = onCycleRepeat) {
+                val repeat = overview.playbackState?.repeatMode ?: "off"
+                Text(
+                    when (repeat) {
+                        "one" -> "Повтор: одного"
+                        "all" -> "Повтор: очереди"
+                        else -> "Повтор: выкл."
+                    }
+                )
+            }
+        }
+
+        if (overview.isOfflineCopy) {
+            Text(
+                "Нет соединения с сервером. Изменения хранятся локально.",
+                color = MaterialTheme.colorScheme.secondary,
+                style = MaterialTheme.typography.bodySmall
+            )
+        } else if (overview.pendingOperations > 0) {
+            Text(
+                "Ожидают синхронизации: ${overview.pendingOperations}",
+                color = MaterialTheme.colorScheme.secondary,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+
+        if (overview.items.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "Очередь пуста. Добавляйте композиции из каталога.",
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(overview.items, key = { it.itemId }) { item ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable { onPlayItem(item) }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    item.displayTitle ?: item.fileName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${formatDuration(item.durationMs)} • ${item.containerFormat ?: item.audioCodec ?: "аудио"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                            TextButton(onClick = { onRemove(item) }) {
+                                Text("Удалить")
+                            }
+                        }
+                    }
                 }
             }
         }
