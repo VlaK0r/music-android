@@ -56,7 +56,8 @@ UI components observe state and send commands through the session/controller API
 
 - Browse/search requests go through repositories to the server API.
 - Catalogue responses may be cached in Room.
-- Each queue entry has a stable occurrence ID as well as a server audio-file ID. Duplicate occurrences of the same file are allowed.
+- Each queue entry has a stable occurrence ID as well as a server audio-file ID. Duplicate occurrences of the same file are allowed. Android creates the occurrence UUID before writing an offline add to Room and persists it in the outbox so all retries reuse the same ID.
+- With shuffle enabled, the device selects the next occurrence from its own shuffle sequence and passes `next_item_id` to the server's consume operation.
 - Room is the immediate local copy used by Media3; queue changes are recorded locally before network synchronization.
 - The server stores shared queue contents and a monotonically increasing queue revision. All devices can list and open every queue.
 - A manually named queue is the same mutable queue object. Saving it supplies a name; later adds, reorders, deletes, and consumed entries update that queue.
