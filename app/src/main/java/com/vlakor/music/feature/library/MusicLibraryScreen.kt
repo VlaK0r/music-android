@@ -1,0 +1,743 @@
+package com.vlakor.music.feature.library
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.vlakor.music.data.network.CatalogueAlbumGroup
+import com.vlakor.music.data.network.CatalogueAlbumGroupPage
+import com.vlakor.music.data.network.CatalogueApi
+import com.vlakor.music.data.network.CatalogueApiFactory
+import com.vlakor.music.data.network.CatalogueArtist
+import com.vlakor.music.data.network.CatalogueAudioFile
+import com.vlakor.music.data.network.CatalogueGenre
+import com.vlakor.music.data.network.CatalogueRelease
+import com.vlakor.music.data.network.CatalogueReleaseDetail
+import com.vlakor.music.data.network.CatalogueSearchResult
+import com.vlakor.music.data.network.CatalogueTrack
+import com.vlakor.music.data.network.CatalogueTrackDetail
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import retrofit2.HttpException
+import java.io.IOException
+
+private enum class LibrarySection(val title: String) {
+    ALBUMS("Альбомы"),
+    ARTISTS("Исполнители"),
+    GENRES("Жанры"),
+    SEARCH("Поиск")
+}
+
+private sealed interface LibraryRoute {
+    data object Home : LibraryRoute
+    data class Artist(val id: String) : LibraryRoute
+    data class AlbumGroup(val id: String) : LibraryRoute
+    data class Release(val id: String) : LibraryRoute
+    data class Track(val id: String) : LibraryRoute
+}
+
+private sealed interface LibraryContent
+private data class AlbumGroupsContent(val items: List<CatalogueAlbumGroup>, val total: Int) : LibraryContent
+private data class ArtistsContent(val items: List<CatalogueArtist>, val total: Int) : LibraryContent
+private data class GenresContent(val items: List<CatalogueGenre>, val total: Int) : LibraryContent
+private data class SearchContent(val items: List<CatalogueSearchResult>, val total: Int) : LibraryContent
+private data class ArtistContent(val artist: CatalogueArtist, val albums: List<CatalogueAlbumGroup>) : LibraryContent
+private data class AlbumGroupContent(val album: CatalogueAlbumGroup, val releases: List<CatalogueRelease>) : LibraryContent
+private data class ReleaseContent(val release: CatalogueReleaseDetail) : LibraryContent
+private data class TrackContent(val track: CatalogueTrackDetail, val files: List<CatalogueAudioFile>) : LibraryContent
+
+@Composable
+fun MusicLibraryScreen(
+    serverUrl: String,
+    accessToken: String,
+    username: String,
+    onLogout: () -> Unit,
+    isLoggingOut: Boolean
+) {
+    val api = remember(serverUrl) { CatalogueApiFactory.create(serverUrl) }
+    val authorization = remember(accessToken) { "Bearer $accessToken" }
+
+    var section by remember { mutableStateOf(LibrarySection.ALBUMS) }
+    var route by remember { mutableStateOf<LibraryRoute>(LibraryRoute.Home) }
+    var content by remember { mutableStateOf<LibraryContent?>(null) }
+    var query by remember { mutableStateOf("") }
+    var searchRequest by remember { mutableIntStateOf(0) }
+    var refreshTrigger by remember { mutableIntStateOf(0) }
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(serverUrl, accessToken, route, section, searchRequest, refreshTrigger) {
+        if (route == LibraryRoute.Home &&
+            section == LibrarySection.SEARCH &&
+            searchRequest == 0
+        ) {
+            content = SearchContent(emptyList(), 0)
+            return@LaunchedEffect
+        }
+
+        isLoading = true
+        errorMessage = null
+        try {
+            val loaded = withContext(Dispatchers.IO) {
+                when (val currentRoute = route) {
+                    LibraryRoute.Home -> when (section) {
+                        LibrarySection.ALBUMS -> {
+                            val page = api.listAlbumGroups(authorization, limit = 100)
+                            AlbumGroupsContent(page.items, page.page.total)
+                        }
+                        LibrarySection.ARTISTS -> {
+                            val page = api.listArtists(authorization, limit = 100)
+                            ArtistsContent(page.items, page.page.total)
+                        }
+                        LibrarySection.GENRES -> {
+                            val page = api.listGenres(authorization, limit = 100)
+                            GenresContent(page.items, page.page.total)
+                        }
+                        LibrarySection.SEARCH -> {
+                            val text = query.trim()
+                            if (text.isEmpty()) {
+                                SearchContent(emptyList(), 0)
+                            } else {
+                                val page = api.search(authorization, text, limit = 100)
+                                SearchContent(page.items, page.page.total)
+                            }
+                        }
+                    }
+                    is LibraryRoute.Artist -> {
+                        val artist = api.getArtist(authorization, currentRoute.id)
+                        val albums = api.listAlbumGroups(
+                            authorization,
+                            limit = 100,
+                            artistId = currentRoute.id
+                        )
+                        ArtistContent(artist, albums.items)
+                    }
+                    is LibraryRoute.AlbumGroup -> {
+                        val album = api.getAlbumGroup(authorization, currentRoute.id)
+                        val releases = api.listReleases(
+                            authorization,
+                            albumGroupId = currentRoute.id,
+                            limit = 100
+                        )
+                        AlbumGroupContent(album, releases.items)
+                    }
+                    is LibraryRoute.Release -> {
+                        ReleaseContent(api.getRelease(authorization, currentRoute.id))
+                    }
+                    is LibraryRoute.Track -> {
+                        val track = api.getTrack(authorization, currentRoute.id)
+                        val files = api.getTrackFiles(authorization, currentRoute.id)
+                        TrackContent(track, files.items)
+                    }
+                }
+            }
+            content = loaded
+        } catch (error: Exception) {
+            errorMessage = when (error) {
+                is HttpException -> when (error.code()) {
+                    401 -> "Сессия истекла. Выйдите из аккаунта и войдите снова."
+                    404 -> "Элемент каталога не найден на сервере."
+                    else -> "Ошибка сервера: HTTP ${error.code()}."
+                }
+                is IOException -> "Не удалось загрузить каталог. Проверьте соединение с сервером."
+                else -> error.message?.takeIf { it.isNotBlank() } ?: "Не удалось загрузить каталог."
+            }
+        } finally {
+            isLoading = false
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Music", style = MaterialTheme.typography.headlineMedium)
+                Text(username, style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = onLogout, enabled = !isLoggingOut) {
+                Text(if (isLoggingOut) "Выход…" else "Выйти")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            LibrarySection.entries.forEach { item ->
+                if (section == item && route == LibraryRoute.Home) {
+                    Button(onClick = { }) { Text(item.title) }
+                } else {
+                    TextButton(onClick = {
+                        section = item
+                        route = LibraryRoute.Home
+                        content = null
+                        errorMessage = null
+                        if (item == LibrarySection.SEARCH) searchRequest = 0
+                    }) {
+                        Text(item.title)
+                    }
+                }
+            }
+        }
+
+        if (route == LibraryRoute.Home && section == LibrarySection.SEARCH) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("Название, исполнитель, альбом…") },
+                    singleLine = true
+                )
+                Button(
+                    onClick = { searchRequest += 1 },
+                    enabled = query.isNotBlank() && !isLoading
+                ) { Text("Найти") }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        if (route != LibraryRoute.Home) {
+            TextButton(onClick = {
+                route = LibraryRoute.Home
+                content = null
+                errorMessage = null
+            }) {
+                Text("← Назад к каталогу")
+            }
+        }
+
+        if (isLoading) {
+            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else if (errorMessage != null) {
+            Column(
+                modifier = Modifier.fillMaxWidth().weight(1f).padding(20.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(errorMessage ?: "", color = MaterialTheme.colorScheme.error)
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(onClick = { refreshTrigger += 1 }) { Text("Повторить") }
+            }
+        } else {
+            when (val current = content) {
+                is AlbumGroupsContent -> AlbumGroupsList(
+                    items = current.items,
+                    total = current.total,
+                    serverUrl = serverUrl,
+                    token = accessToken,
+                    onOpen = { route = LibraryRoute.AlbumGroup(it); content = null }
+                )
+                is ArtistsContent -> ArtistsList(current.items, current.total) {
+                    route = LibraryRoute.Artist(it)
+                    content = null
+                }
+                is GenresContent -> GenresList(current.items, current.total)
+                is SearchContent -> SearchResultsList(
+                    current.items,
+                    current.total,
+                    serverUrl,
+                    accessToken
+                ) { result ->
+                    route = when (result.resourceType) {
+                        "artist" -> LibraryRoute.Artist(result.id)
+                        "album_group" -> LibraryRoute.AlbumGroup(result.id)
+                        "release" -> LibraryRoute.Release(result.id)
+                        "track" -> LibraryRoute.Track(result.id)
+                        else -> LibraryRoute.Home
+                    }
+                    content = null
+                    if (result.resourceType == "genre") {
+                        section = LibrarySection.GENRES
+                    }
+                }
+                is ArtistContent -> ArtistDetails(
+                    current.artist,
+                    current.albums,
+                    serverUrl,
+                    accessToken
+                ) { route = LibraryRoute.AlbumGroup(it); content = null }
+                is AlbumGroupContent -> AlbumGroupDetails(
+                    current.album,
+                    current.releases,
+                    serverUrl,
+                    accessToken
+                ) { route = LibraryRoute.Release(it); content = null }
+                is ReleaseContent -> ReleaseDetails(
+                    current.release,
+                    serverUrl,
+                    accessToken
+                ) { route = LibraryRoute.Track(it); content = null }
+                is TrackContent -> TrackDetails(current.track, current.files)
+                null -> Box(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Откройте раздел, чтобы загрузить музыку.")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.AlbumGroupsList(
+    items: List<CatalogueAlbumGroup>,
+    total: Int,
+    serverUrl: String,
+    token: String,
+    onOpen: (String) -> Unit
+) {
+    CatalogueListHeader("Альбомы", items.size, total)
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth().weight(1f),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(items, key = { it.id }) { album ->
+            CatalogueCard(
+                title = album.title,
+                subtitle = listOfNotNull(album.artistCredit?.displayName, album.primaryType).joinToString(" • "),
+                artworkUrl = album.artworkUrl,
+                serverUrl = serverUrl,
+                token = token,
+                onClick = { onOpen(album.id) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.ArtistsList(
+    items: List<CatalogueArtist>,
+    total: Int,
+    onOpen: (String) -> Unit
+) {
+    CatalogueListHeader("Исполнители", items.size, total)
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth().weight(1f),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(items, key = { it.id }) { artist ->
+            CatalogueCard(
+                title = artist.name,
+                subtitle = artist.disambiguation ?: artist.artistType.orEmpty(),
+                onClick = { onOpen(artist.id) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.GenresList(items: List<CatalogueGenre>, total: Int) {
+    CatalogueListHeader("Жанры", items.size, total)
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth().weight(1f),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(items, key = { it.id }) { genre ->
+            CatalogueCard(title = genre.name, subtitle = "Жанр")
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.SearchResultsList(
+    items: List<CatalogueSearchResult>,
+    total: Int,
+    serverUrl: String,
+    token: String,
+    onOpen: (CatalogueSearchResult) -> Unit
+) {
+    CatalogueListHeader("Результаты поиска", items.size, total)
+    if (items.isEmpty()) {
+        EmptyLibraryMessage("Ничего не найдено. Попробуйте другое название.")
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(items, key = { "${it.resourceType}:${it.id}" }) { result ->
+                CatalogueCard(
+                    title = result.title,
+                    subtitle = listOfNotNull(result.resourceType.toRussianType(), result.subtitle).joinToString(" • "),
+                    artworkUrl = result.artworkUrl,
+                    serverUrl = serverUrl,
+                    token = token,
+                    onClick = { onOpen(result) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.ArtistDetails(
+    artist: CatalogueArtist,
+    albums: List<CatalogueAlbumGroup>,
+    serverUrl: String,
+    token: String,
+    onOpenAlbum: (String) -> Unit
+) {
+    Text(artist.name, style = MaterialTheme.typography.headlineSmall)
+    if (!artist.disambiguation.isNullOrBlank()) {
+        Text(artist.disambiguation, style = MaterialTheme.typography.bodySmall)
+    }
+    CatalogueListHeader("Альбомы исполнителя", albums.size, albums.size)
+    if (albums.isEmpty()) {
+        EmptyLibraryMessage("У этого исполнителя пока нет альбомных групп.")
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(albums, key = { it.id }) { album ->
+                CatalogueCard(
+                    title = album.title,
+                    subtitle = album.primaryType ?: "",
+                    artworkUrl = album.artworkUrl,
+                    serverUrl = serverUrl,
+                    token = token,
+                    onClick = { onOpenAlbum(album.id) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.AlbumGroupDetails(
+    album: CatalogueAlbumGroup,
+    releases: List<CatalogueRelease>,
+    serverUrl: String,
+    token: String,
+    onOpenRelease: (String) -> Unit
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Artwork(
+            artworkUrl = album.artworkUrl,
+            serverUrl = serverUrl,
+            token = token,
+            modifier = Modifier.size(104.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(album.title, style = MaterialTheme.typography.titleLarge)
+            Text(album.artistCredit?.displayName ?: "Исполнитель неизвестен")
+            Text(album.primaryType ?: "Альбом")
+        }
+    }
+    CatalogueListHeader("Издания", releases.size, releases.size)
+    if (releases.isEmpty()) {
+        EmptyLibraryMessage("У этого альбома пока нет найденных изданий.")
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(releases, key = { it.id }) { release ->
+                CatalogueCard(
+                    title = release.title,
+                    subtitle = listOfNotNull(release.releaseDateText, release.countryCode).joinToString(" • "),
+                    artworkUrl = release.artworkUrl ?: album.artworkUrl,
+                    serverUrl = serverUrl,
+                    token = token,
+                    onClick = { onOpenRelease(release.id) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.ReleaseDetails(
+    release: CatalogueReleaseDetail,
+    serverUrl: String,
+    token: String,
+    onOpenTrack: (String) -> Unit
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Artwork(
+            artworkUrl = release.artworkUrl,
+            serverUrl = serverUrl,
+            token = token,
+            modifier = Modifier.size(104.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(release.title, style = MaterialTheme.typography.titleLarge)
+            Text(release.artistCredit?.displayName ?: "")
+            Text(release.releaseDateText ?: "")
+        }
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+    val allTracks = release.media.flatMap { it.tracks }
+    CatalogueListHeader("Композиции", allTracks.size, allTracks.size)
+    if (allTracks.isEmpty()) {
+        EmptyLibraryMessage("В этом издании нет доступного списка композиций.")
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            release.media.forEach { medium ->
+                item(key = "medium:${medium.id}") {
+                    Text(
+                        medium.title ?: "Диск ${medium.position}" + (medium.format?.let { " • $it" } ?: ""),
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                    )
+                }
+                items(medium.tracks, key = { it.id }) { track ->
+                    TrackRow(track) { onOpenTrack(track.id) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.TrackDetails(track: CatalogueTrackDetail, files: List<CatalogueAudioFile>) {
+    Text(track.title, style = MaterialTheme.typography.headlineSmall)
+    Text("Композиция ${track.trackNumberText}")
+    Text("Длительность: ${formatDuration(track.lengthMs)}")
+    Spacer(modifier = Modifier.height(16.dp))
+    Text("Аудиофайлы", style = MaterialTheme.typography.titleMedium)
+    if (files.isEmpty()) {
+        EmptyLibraryMessage("На сервере пока нет связанного аудиофайла.")
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(files, key = { it.id }) { file ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(file.fileName, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            listOfNotNull(
+                                file.containerFormat,
+                                file.audioCodec,
+                                file.sampleRateHz?.let { "${it / 1000.0} кГц" },
+                                file.channels?.let { "${it} канал(а)" }
+                            ).joinToString(" • "),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            "${formatBytes(file.fileSizeBytes)} • ${formatDuration(file.durationMs)} • ${file.scanStatus}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        }
+    }
+    Spacer(modifier = Modifier.height(12.dp))
+    Text(
+        "Файлы найдены на сервере. Управление очередью и воспроизведение подключим следующим этапом.",
+        color = MaterialTheme.colorScheme.secondary,
+        style = MaterialTheme.typography.bodySmall
+    )
+}
+
+@Composable
+private fun TrackRow(track: CatalogueTrack, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(track.trackNumberText, style = MaterialTheme.typography.labelLarge)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "${formatDuration(track.lengthMs)} • аудиофайлов: ${track.fileCount}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Text("›", style = MaterialTheme.typography.titleLarge)
+        }
+    }
+}
+
+@Composable
+private fun CatalogueListHeader(title: String, shown: Int, total: Int) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Text("$shown из $total", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun CatalogueCard(
+    title: String,
+    subtitle: String,
+    artworkUrl: String? = null,
+    serverUrl: String = "",
+    token: String = "",
+    onClick: (() -> Unit)? = null
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Artwork(
+                artworkUrl = artworkUrl,
+                serverUrl = serverUrl,
+                token = token,
+                modifier = Modifier.size(64.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (onClick != null) {
+                Text("›", style = MaterialTheme.typography.titleLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Artwork(
+    artworkUrl: String?,
+    serverUrl: String,
+    token: String,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val resolvedUrl = remember(artworkUrl, serverUrl) {
+        when {
+            artworkUrl.isNullOrBlank() -> null
+            artworkUrl.startsWith("https://", ignoreCase = true) ||
+                artworkUrl.startsWith("http://", ignoreCase = true) -> artworkUrl
+            else -> serverUrl.trimEnd('/') + "/" + artworkUrl.trimStart('/')
+        }
+    }
+
+    if (resolvedUrl != null) {
+        val request = remember(resolvedUrl, token) {
+            ImageRequest.Builder(context)
+                .data(resolvedUrl)
+                .addHeader("Authorization", "Bearer $token")
+                .crossfade(true)
+                .build()
+        }
+        AsyncImage(
+            model = request,
+            contentDescription = "Обложка",
+            modifier = modifier.clip(RoundedCornerShape(10.dp)),
+            contentScale = ContentScale.Crop
+        )
+    } else {
+        Surface(
+            modifier = modifier,
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text("♪", style = MaterialTheme.typography.headlineMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.EmptyLibraryMessage(message: String) {
+    Box(
+        modifier = Modifier.fillMaxWidth().weight(1f).padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(message, color = MaterialTheme.colorScheme.secondary)
+    }
+}
+
+private fun String.toRussianType(): String = when (this) {
+    "artist" -> "Исполнитель"
+    "album_group" -> "Альбом"
+    "release" -> "Издание"
+    "track" -> "Композиция"
+    "genre" -> "Жанр"
+    else -> this
+}
+
+private fun formatDuration(milliseconds: Long?): String {
+    if (milliseconds == null || milliseconds < 0) return "—"
+    val seconds = milliseconds / 1000
+    return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024L * 1024L -> String.format("%.2f ГБ", bytes / (1024.0 * 1024.0 * 1024.0))
+    bytes >= 1024L * 1024L -> String.format("%.1f МБ", bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> String.format("%.1f КБ", bytes / 1024.0)
+    else -> "$bytes Б"
+}
