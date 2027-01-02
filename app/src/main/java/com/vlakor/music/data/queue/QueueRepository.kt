@@ -480,9 +480,44 @@ class QueueRepository(
             if (page.items.isEmpty() || !page.page.hasMore) break
         } while (offset < page.page.total)
 
-        val oldTitles = dao.getItems(queueId).associate { it.itemId to it.displayTitle }
-        val items = remoteItems.map { item ->
-            item.toEntity(queueId, oldTitles[item.id])
+        // Overlay pending local operations over the latest shared snapshot.
+        // A refresh after a 409 must never discard an offline add, resurrect a
+        // locally removed occurrence, or undo a not-yet-synchronized consume.
+        val localItems = dao.getItems(queueId).associateBy { it.itemId }
+        val pending = dao.pendingOperations().filter { it.queueId == queueId }
+        val hiddenItemIds = pending
+            .filter { it.operationType == OP_DELETE || it.operationType == OP_CONSUME }
+            .mapNotNull { operation ->
+                when (operation.operationType) {
+                    OP_DELETE -> runCatching {
+                        gson.fromJson(operation.payloadJson, DeleteQueueOperationPayload::class.java).itemId
+                    }.getOrNull()
+                    OP_CONSUME -> runCatching {
+                        gson.fromJson(operation.payloadJson, ConsumeQueueOperationPayload::class.java).itemId
+                    }.getOrNull()
+                    else -> null
+                }
+            }.toSet()
+
+        val remoteIds = remoteItems.mapTo(mutableSetOf()) { it.id }
+        val merged = remoteItems
+            .filterNot { it.id in hiddenItemIds }
+            .map { item ->
+                item.toEntity(queueId, localItems[item.id]?.displayTitle)
+            }
+            .toMutableList()
+
+        pending.filter { it.operationType == OP_ADD }.forEach { operation ->
+            val payload = runCatching {
+                gson.fromJson(operation.payloadJson, AddQueueOperationPayload::class.java)
+            }.getOrNull() ?: return@forEach
+            if (payload.itemId !in remoteIds && payload.itemId !in hiddenItemIds) {
+                localItems[payload.itemId]?.let { merged += it }
+            }
+        }
+
+        val items = merged.mapIndexed { index, item ->
+            item.copy(position = index.toLong())
         }
         dao.replaceQueueSnapshot(queue.copy(itemCount = items.size), items)
         return items
